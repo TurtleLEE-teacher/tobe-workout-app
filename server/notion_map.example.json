@@ -1,0 +1,55 @@
+{
+  "_설명": "가짜 값이다. 실제 값은 Cloudflare 비밀 NOTION_MAP 에 JSON 한 줄로 넣는다. 이 파일에 실제 DB ID 와 속성 이름을 적지 않는다.",
+  "dbs": {
+    "workouts": "00000000000000000000000000000001",
+    "goals": "00000000000000000000000000000002",
+    "daily": "00000000000000000000000000000003"
+  },
+  "props": {
+    "workouts": {
+      "title": "Title",
+      "date": "Workout date",
+      "status": "Status",
+      "main": [
+        { "name": "Main 1", "kg": "Main 1 kg", "sets": "Main 1 sets", "reps": "Main 1 reps" },
+        { "name": "Main 2", "kg": "Main 2 kg", "sets": "Main 2 sets", "reps": "Main 2 reps" },
+        { "name": "Main 3", "kg": "Main 3 kg", "sets": "Main 3 sets", "reps": "Main 3 reps" },
+        { "name": "Main 4", "kg": "Main 4 kg", "sets": "Main 4 sets", "reps": "Main 4 reps" },
+        { "name": "Main 5", "kg": "Main 5 kg", "sets": "Main 5 sets", "reps": "Main 5 reps" }
+      ],
+      "parts": "Parts",
+      "types": "Types",
+      "abs": "Abs reps",
+      "cardioMin": "Cardio min",
+      "cardioKm": "Cardio km",
+      "detail": "Detail",
+      "goals": "Goal relation",
+      "daily": "Daily relation"
+    },
+    "goals": {
+      "title": "Goal name",
+      "unit": "Unit",
+      "weight": "Target kg",
+      "sets": "Target sets",
+      "reps": "Target reps",
+      "date": "Set date",
+      "session": "Session",
+      "memo": "Memo"
+    },
+    "daily": { "date": "Day" }
+  },
+  "types": {
+    "main": "select",
+    "parts": "multi_select",
+    "types": "multi_select",
+    "status": "status",
+    "unit": "select",
+    "session": "select"
+  },
+  "values": {
+    "titlePrefix": "WO ",
+    "done": "Done",
+    "unit": "volume",
+    "unassigned": "Unassigned"
+  }
+}
