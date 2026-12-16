@@ -1,0 +1,49 @@
+/* 운동멱살 api.js: Worker(/api/*) 부르기. 앱 키는 헤더 x-app-key 로만 보낸다. */
+(function (root) {
+  const WM = root.WM = root.WM || {};
+  const TIMEOUT_MS = 25000;
+
+  function fail(msg, code, status) { const e = new Error(msg); e.code = code || 'api'; e.status = status || 0; return e; }
+
+  async function config() {
+    const key = await WM.store.getSetting('appKey', '');
+    const base = String(await WM.store.getSetting('apiBase', '') || '').trim().replace(/\/+$/, '');
+    return { key, base };
+  }
+  async function configured() {
+    const c = await config();
+    if (!c.key) return false;
+    if (!c.base && root.location && root.location.protocol === 'file:') return false;
+    return true;
+  }
+  async function call(method, path, body) {
+    const c = await config();
+    if (!c.key) throw fail('앱 키를 설정에 넣어야 한다', 'nokey');
+    if (!c.base && root.location && root.location.protocol === 'file:') throw fail('서버 주소를 설정에 넣어야 한다', 'nobase');
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
+    let res;
+    try {
+      res = await fetch(c.base + path, {
+        method,
+        headers: { 'x-app-key': c.key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctl ? ctl.signal : undefined,
+      });
+    } catch (e) { throw fail('서버에 닿지 않았다', 'net'); }
+    finally { if (timer) clearTimeout(timer); }
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (res.status === 401) throw fail('앱 키가 틀리다', 'auth', 401);
+    if (!res.ok || !data || data.ok === false) throw fail((data && data.error) || ('서버 오류 ' + res.status), 'api', res.status);
+    return data;
+  }
+
+  WM.api = {
+    configured,
+    health: () => call('GET', '/api/health'),
+    goals: async () => (await call('GET', '/api/goals')).goals || [],
+    records: async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || [],
+    save: (mode, record) => call('POST', '/api/save', { mode, record }),
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

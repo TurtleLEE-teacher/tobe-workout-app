@@ -1,0 +1,614 @@
+/* 운동멱살 core.js: 순수 함수 모음.
+ * 브라우저에서는 전역 WM.core, node 와 Worker 에서는 module.exports 로 쓴다.
+ * 헬스 코치(health_coach.js)의 숫자와 같아야 하는 부분(parseDetail, partOf, workSets, weekGauge)은 동작을 바꾸지 않는다. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module && module.exports) module.exports = api;
+  else { root.WM = root.WM || {}; root.WM.core = api; }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // ---------- 작은 도구 ----------
+  const round1 = (x) => Math.round(x * 10) / 10;
+  const round2 = (x) => Math.round(x * 100) / 100;
+  const round3 = (x) => Math.round(x * 1000) / 1000;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const isNum = (x) => typeof x === 'number' && isFinite(x);
+  const kgOf = (s) => (Array.isArray(s) ? (+s[0] || 0) : (+(s && s.kg) || 0));
+  const repsOf = (s) => (Array.isArray(s) ? (+s[1] || 0) : (+(s && s.reps) || 0));
+  const fmtInt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const fmtKg = (n) => String(round1(n));
+
+  // ---------- 날짜 (한국 시각) ----------
+  function kstParts(iso) {
+    // ISO 글자(어느 시간대든)를 한국 시각의 날짜와 시각으로
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    const k = new Date(d.getTime() + 9 * 3600 * 1000);
+    return { date: k.getUTCFullYear() + '-' + pad2(k.getUTCMonth() + 1) + '-' + pad2(k.getUTCDate()), time: pad2(k.getUTCHours()) + ':' + pad2(k.getUTCMinutes()) };
+  }
+  const kstDate = (iso) => { const p = kstParts(iso); return p ? p.date : ''; };
+  function nowKST() { return kstParts(new Date().toISOString()); }
+  function todayKST() { return nowKST().date; }
+  function addDays(dateStr, n) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d + n));
+    return t.getUTCFullYear() + '-' + pad2(t.getUTCMonth() + 1) + '-' + pad2(t.getUTCDate());
+  }
+  function mondayOf(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=일
+    return addDays(dateStr, -((wd + 6) % 7));
+  }
+
+  // ---------- 1. Hevy 텍스트 읽기 ----------
+  const MONTHS = [['juin', 6], ['juil', 7], ['jan', 1], ['ene', 1], ['gen', 1], ['feb', 2], ['fev', 2], ['mar', 3], ['apr', 4], ['avr', 4], ['abr', 4], ['may', 5], ['mai', 5], ['mag', 5], ['mei', 5], ['jun', 6], ['giu', 6], ['jul', 7], ['lug', 7], ['aug', 8], ['aou', 8], ['ago', 8], ['sep', 9], ['set', 9], ['oct', 10], ['okt', 10], ['ott', 10], ['nov', 11], ['dec', 12], ['dez', 12], ['dic', 12]];
+  function monthNum(tok) {
+    const t = String(tok).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (const [p, n] of MONTHS) if (t.startsWith(p)) return n;
+    return 0;
+  }
+  const cleanLine = (s) => String(s).replace(/[\u00a0\u2007\u2009\u200a\u200b\u202f\ufeff]/g, ' ').replace(/^\s+|\s+$/g, '');
+
+  function parseTimeText(line) {
+    const m = /(?<![\d:])(\d{1,2})\s*[:hH]\s*(\d{2})(?!\d)/.exec(line);
+    if (!m) return null;
+    let h = +m[1]; const mi = +m[2];
+    if (mi > 59 || h > 24) return null;
+    const after = line.slice(m.index + m[0].length, m.index + m[0].length + 6);
+    const before = line.slice(Math.max(0, m.index - 6), m.index);
+    const pm = /^\s*p\.?\s*m\b/i.test(after) || /오후\s*$/.test(before) || /\bp\.?m\.?\s*$/i.test(before);
+    const am = /^\s*a\.?\s*m\b/i.test(after) || /오전\s*$/.test(before) || /\ba\.?m\.?\s*$/i.test(before);
+    if (pm && h < 12) h += 12;
+    if (am && h === 12) h = 0;
+    if (h === 24) h = 0;
+    return pad2(h) + ':' + pad2(mi);
+  }
+  function parseHevyDate(line) {
+    let y = 0, mo = 0, d = 0, m;
+    if ((m = /(20\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/.exec(line))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = /(20\d{2})[-./](\d{1,2})[-./](\d{1,2})/.exec(line))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else {
+      const reMDY = /(\p{L}{3,10})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})/gu;
+      let hit = null;
+      for (const x of line.matchAll(reMDY)) { if (monthNum(x[1])) { hit = x; break; } }
+      if (hit) { mo = monthNum(hit[1]); d = +hit[2]; y = +hit[3]; }
+      else {
+        const reDMY = /(\d{1,2})(?:er|\.)?\s+(?:de\s+)?(\p{L}{3,10})\.?,?\s+(?:de\s+)?(20\d{2})/gu;
+        for (const x of line.matchAll(reDMY)) { if (monthNum(x[2])) { hit = x; break; } }
+        if (hit) { d = +hit[1]; mo = monthNum(hit[2]); y = +hit[3]; }
+      }
+    }
+    if (!y || !mo || !d || mo > 12 || d > 31) return null;
+    const time = parseTimeText(line) || '';
+    return { date: y + '-' + pad2(mo) + '-' + pad2(d), time };
+  }
+
+  const NUMRE = '(\\d+(?:[.,]\\d+)?)';
+  function toNum(s) {
+    s = String(s);
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return parseFloat(s.replace(/,/g, ''));
+    return parseFloat(s.replace(',', '.'));
+  }
+  const LB = 0.45359237;
+  const RE_WR = new RegExp('^(?:(bw|body ?weight|맨몸|poids du corps|peso corporal|k\\u00f6rpergewicht)|([+\\-\\u2212]?)\\s*' + NUMRE + '\\s*(kg|kgs|lbs?|lb|파운드|킬로그램|킬로)?)\\s*[x\\u00d7*\\u2715\\u2716]\\s*(\\d+)(?:\\s*(?:회|reps?|rep\\.?|r\\u00e9p\\.?|r\\u00e9p\\u00e9titions?|wdh))?(?:\\s*(?:@|rpe).*)?$', 'iu');
+  const RE_REPS = /^(\d+)\s*(?:회|reps?|rep\.?|r\u00e9p\.?|r\u00e9p\u00e9titions?|wdh)?$/iu;
+  const RE_DIST = new RegExp(NUMRE + '\\s*(km|kilometers?|kilom\\u00e8tres?|킬로미터|mi|miles?|meters?|m\\u00e8tres?|미터|m)(?![\\p{L}])', 'iu');
+
+  function parseDuration(s) {
+    s = s.replace(/^[\s|,\-\u2013\/]+|[\s|,\-\u2013\/]+$/g, '').replace(/^(?:in|en|\u00e0|durante|dauer)\s+/i, '');
+    if (!s) return null;
+    let m;
+    if ((m = /^(\d+):(\d{2}):(\d{2})$/.exec(s))) return (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]);
+    if ((m = /^(\d+):(\d{2})$/.exec(s))) return (+m[1]) * 60 + (+m[2]);
+    m = /^(?:(\d+)\s*(?:h|hr|hrs|hours?|heures?|시간)\s*)?(?:(\d+)\s*(?:min|mins|mn|minutes?|분)\s*)?(?:(\d+(?:[.,]\d+)?)\s*(?:s|sec|secs|seconds?|secondes?|초))?$/i.exec(s);
+    if (m && (m[1] || m[2] || m[3])) return Math.round((+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (m[3] ? toNum(m[3]) : 0));
+    return null;
+  }
+  function parseDistTime(v) {
+    let km = null, rest = v;
+    const d = RE_DIST.exec(v);
+    if (d) {
+      const n = toNum(d[1]); const u = d[2].toLowerCase();
+      if (/^(km|kilo|킬로)/.test(u)) km = round3(n);
+      else if (/^mi/.test(u)) km = round3(n * 1.609344);
+      else if (n >= 50) km = round3(n / 1000); // m 는 50 이상일 때만 미터로 본다
+      else return null;
+      rest = v.slice(0, d.index) + ' ' + v.slice(d.index + d[0].length);
+    }
+    const t = rest.replace(/^[\s|,\-\u2013\/]+|[\s|,\-\u2013\/]+$/g, '');
+    if (!t) return km === null ? null : { km, sec: null };
+    const sec = parseDuration(t);
+    if (sec === null) return null;
+    return { km, sec };
+  }
+
+  const TYPE_WORDS = [['w', /warm|워밍|웜업|\u00e9chauff|calent|aufw|riscald/i], ['d', /drop|드롭|d\u00e9gress|degress/i], ['f', /fail|실패|\u00e9chec|versag/i]];
+  function typeFromText(s) { for (const [t, re] of TYPE_WORDS) if (re.test(s)) return t; return ''; }
+  const typeFromLetter = (c) => ({ w: 'w', d: 'd', f: 'f' }[String(c).toLowerCase()] || '');
+
+  const SET_HEAD = /^([\p{L}][\p{L}.'\u2019-]*)\s*(\d{1,3}|[WwDdFf]|\[[WwDdFf]\])?\s*(\[[WwDdFf]\]|\([^)]{1,30}\))?\s*[:\uff1a]\s*(.*)$/u;
+  const SET_NOCOLON = /^(set|sets|세트|s\u00e9rie|serie|satz|s\u00e6t|seria)\s+(\d{1,3}|[WwDdFf])\s+(\d.*)$/iu;
+
+  // 세트 줄이면 { set } 또는 { error }, 아니면 null
+  function parseSetLine(t) {
+    let token = '', marker = '', value = null;
+    let m = SET_HEAD.exec(t);
+    if (m && (m[2] || m[3])) { token = m[2] || ''; marker = m[3] || ''; value = m[4]; }
+    else if ((m = SET_NOCOLON.exec(t))) { token = m[2]; value = m[3]; }
+    else return null;
+    let type = '';
+    if (/^\[?[WwDdFf]\]?$/.test(token)) type = typeFromLetter(token.replace(/[\[\]]/g, ''));
+    if (marker) type = type || (/^\[/.test(marker) ? typeFromLetter(marker.replace(/[\[\]]/g, '')) : typeFromText(marker));
+    let v = cleanLine(value);
+    // 값 끝의 표시: [W], (Warm up), (Drop set), 낱글자 W D F
+    let tm;
+    while ((tm = /(?:\s*\[([WwDdFf])\]|\s*\(([^)]{1,30})\)|\s+([WwDdFf]))$/.exec(v))) {
+      const t2 = tm[1] ? typeFromLetter(tm[1]) : tm[3] ? typeFromLetter(tm[3]) : typeFromText(tm[2]);
+      if (tm[2] && !t2) break; // 괄호 안이 표시가 아니면 그대로 둔다
+      type = type || t2;
+      v = v.slice(0, tm.index).trim();
+    }
+    v = v.replace(/[\u00d7\u2715\u2716]/g, 'x');
+    const mk = (o) => ({ set: { kg: null, reps: null, sec: null, km: null, type: type || 'n', ...o } });
+    if (!v) return { error: '값이 비어 있다' };
+    let r;
+    if ((r = RE_WR.exec(v))) {
+      let kg = 0;
+      if (r[3] !== undefined) {
+        kg = toNum(r[3]);
+        const unit = (r[4] || 'kg').toLowerCase();
+        if (/^(lb|lbs|파운드)$/.test(unit)) kg = round1(kg * LB);
+        if (r[2] === '-' || r[2] === '\u2212') kg = 0; // 보조(어시스트) 무게는 무게 없이 횟수만
+      }
+      return mk({ kg: round2(kg), reps: +r[5] });
+    }
+    if ((r = RE_REPS.exec(v))) return mk({ reps: +r[1] });
+    if ((r = parseDistTime(v))) return mk({ km: r.km, sec: r.sec });
+    return { error: '값을 못 읽음' };
+  }
+
+  const isQuote = (t) => /^["\u201c\u201d\u300c\u300e'\u2018][\s\S]*["\u201c\u201d\u300d\u300f'\u2019]$/.test(t) && t.length >= 2;
+  const stripQuote = (t) => t.slice(1, -1).trim();
+
+  function parseHevy(text) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    const out = { title: '', date: '', time: '', hevyUrl: '', note: '', exercises: [], bad: [] };
+    let li = 0;
+    while (li < lines.length && !cleanLine(lines[li])) li++;
+    if (li >= lines.length) return out;
+    out.title = cleanLine(lines[li]); li++;
+    // 날짜 줄: 제목 다음 비어 있지 않은 줄 3개 안에서 찾는다
+    let probe = li, seen = 0, found = null;
+    while (probe < lines.length && seen < 3) {
+      const t = cleanLine(lines[probe]);
+      if (t) { seen++; const d = parseHevyDate(t); if (d) { found = d; li = probe + 1; break; } }
+      probe++;
+    }
+    if (found) { out.date = found.date; out.time = found.time; }
+    else out.bad.push({ idx: -1, line: '(날짜 줄)', why: '날짜를 못 읽음' });
+    let cur = null;
+    const closeCur = () => {
+      if (!cur) return;
+      if (cur.sets.length) out.exercises.push({ name: cur.name, note: cur.note, sets: cur.sets });
+      else if (!cur.badCount) out.bad.push({ idx: cur.idx, line: cur.name, why: '세트가 없음' });
+      cur = null;
+    };
+    for (; li < lines.length; li++) {
+      const t = cleanLine(lines[li]);
+      if (!t) continue;
+      if (/^@?hevyapp\b/i.test(t)) continue;
+      const um = /https?:\/\/\S+/.exec(t);
+      if (um && /hevy\.com/i.test(um[0])) { out.hevyUrl = um[0].replace(/[).,]+$/, ''); continue; }
+      if (isQuote(t)) {
+        const q = stripQuote(t);
+        if (cur) cur.note = cur.note ? cur.note + ' ' + q : q;
+        else out.note = out.note ? out.note + ' ' + q : q;
+        continue;
+      }
+      const s = parseSetLine(t);
+      if (s) {
+        if (!cur) { out.bad.push({ idx: li, line: t, why: '종목 이름 없이 세트 줄이 먼저 나옴' }); continue; }
+        if (s.error) { cur.badCount++; out.bad.push({ idx: li, line: t, why: s.error }); }
+        else cur.sets.push(s.set);
+        continue;
+      }
+      closeCur();
+      cur = { name: t, note: '', sets: [], idx: li, badCount: 0 };
+    }
+    closeCur();
+    return out;
+  }
+
+  // ---------- 2. 세부 기록 읽기 (헬스 코치 parseSetsDetail 을 그대로 옮김, 동작을 바꾸지 않는다) ----------
+  // 원문의 가운뎃점 글자는 \u00b7 로 적었다(옛 기록에 남아 있는 글자를 읽기 위해서만 쓴다)
+  const PAIR = /(\d+(?:\.\d+)?)\s*(?:kg)?\s*[×xX]\s*(\d+(?:\s*\/\s*\d+(?![\d.]|\s*(?:kg)?\s*[×xX]))*)(?![\d.])(?!\s*세트)/g;
+  const NOT_EX = /^(세션|실제|전체|원본|Hevy|메인 운동|출처|유산소|거리|풋살|심박|총|평균|하루|표시|Mi Fitness)/i;
+  function parseSetsDetail(detail) {
+    const res = {}, declared = {};
+    for (let raw of String(detail || '').split(/\n|•|\||\ \/ (?=[\[가-힣A-Za-z])/)) {
+      raw = raw.trim();
+      if (!raw || raw.startsWith('◦') || /^https?:/.test(raw)) continue;
+      let seg = raw.split('→')[0].split(/\u00b7\s*(?=\d+\s*세트|실제|총|평균|원본|운동 목표)/)[0];
+      const dc = raw.match(/(\d+)\s*세트\s*(?:\u00b7|\s)\s*(?:총\s*)?\d+\s*회/) || raw.match(/\((\d+)세트\u00b7/);
+      seg = seg.replace(/(\d+(?:\.\d+)?)\s*(kg)?\s*[×xX]\s*(\d+)\s*회?\s*[×xX]\s*(\d+)\s*세트/g, (m0, w, kg, r, n) => `${w}${kg || ''}×${Array(Math.min(+n, 12)).fill(r).join('/')}`);
+      seg = seg.replace(/(\d)\s*\u00b7\s*(?=\d)/g, '$1/');
+      const pairs = [...seg.matchAll(PAIR)];
+      let name, sets = [];
+      if (pairs.length) {
+        name = seg.slice(0, pairs[0].index);
+        for (const p of pairs) for (const r of p[2].split('/')) { const k = parseInt(r.trim(), 10); if (k > 0) sets.push([+p[1], k]); }
+      } else {
+        const m = seg.match(/^(.*?[가-힣A-Za-z)\]])\s*:?\s*(?:맨몸|BW)?\s*[×xX]?\s*(\d+(?:\s*[/,]\s*\d+)+)\s*회?\s*$/i);
+        if (!m) continue;
+        name = m[1]; sets = m[2].split(/[/,]/).map(x => [0, parseInt(x.trim(), 10)]).filter(([, k]) => k > 0 && k <= 100);
+      }
+      name = name.replace(/^\s*(\[[^\]]*\]\s*)+/, '').split(':')[0].split(/ \u00b7 |, /).pop().replace(/[:\s]+$/, '').trim();
+      if (!name || !/[가-힣A-Za-z]/.test(name) || NOT_EX.test(name) || !sets.length) continue;
+      if (res[name]) res[name].push(...sets); else res[name] = sets;
+      if (dc) declared[name] = +dc[1];
+    }
+    return { sets: res, declared };
+  }
+  function parseDetail(text) { return parseSetsDetail(text).sets; }
+  function parseDetailWarn(detail) {
+    const { sets, declared } = parseSetsDetail(detail);
+    const out = [];
+    for (const [k, n] of Object.entries(declared)) if (sets[k] && sets[k].length !== n) out.push(`${k}: 요약 ${n}세트 ≠ 읽음 ${sets[k].length}세트`);
+    return out;
+  }
+
+  // ---------- 이름 맞추기 (헬스 코치 sameKind, nz) ----------
+  const eqTag = (s) => /스미스|smith/i.test(s) ? 'S' : /머신|machine/i.test(s) ? 'M' : /케이블|cable/i.test(s) ? 'C' : /덤벨|dumbbell/i.test(s) ? 'D' : /바벨|barbell/i.test(s) ? 'B' : '';
+  const nz = (s) => { let t = String(s || '').replace(/\((덤벨|dumbbell)\)/gi, '덤벨'); for (let i = 0; i < 3; i++) t = t.replace(/\([^()]*\)/g, ''); return t.replace(/[()\s]/g, '').replace(/렛/g, '랫').replace(/밴치/g, '벤치').replace(/컴$/, '컬').toLowerCase(); };
+  const parenOf = (s) => { const m = String(s || '').match(/\(([^()]*)\)/); return m ? m[1] : ''; };
+
+  // ---------- 3. 부위 ----------
+  const GAUGE_MUSCLE = [['후면어깨', /리버스 ?펙덱|페이스풀|리어/i], ['복근', /크런치|복근|플랭크|레그 ?레이즈|데드버그/i], ['어깨', /레터럴 ?레이즈|숄더/i], ['가슴', /벤치|인클라인|디클라인|펙덱|버터플라이|플라이|딥스|체스트|푸시업|decline|덤벨 ?프레스/i], ['등', /랫|로우|row|턱걸이|풀업|친업|t바|풀다운/i], ['하체', /스쿼트|레그|런지|데드|힙|카프|leg/i]];
+  const ARM_RE = /컬|curl|푸시다운|pushdown|트라이셉|삼두|이두|해머/i;
+  const PART_LIST = ['하체', '가슴', '등', '어깨', '후면어깨', '팔', '복근', '기타'];
+  function partOf(name, userDict) {
+    name = String(name || '');
+    if (userDict) {
+      if (userDict[name]) return userDict[name];
+      const k = nz(name);
+      for (const key of Object.keys(userDict)) if (userDict[key] && nz(key) === k) return userDict[key];
+    }
+    for (const [p, re] of GAUGE_MUSCLE) if (re.test(name)) return p;
+    if (ARM_RE.test(name)) return '팔';
+    return '기타';
+  }
+
+  // ---------- 4. 본세트 ----------
+  function workSets(sets) {
+    sets = sets || [];
+    const mx = Math.max(0, ...sets.map(kgOf));
+    if (!mx) return sets.length;
+    let i = 0; while (i < sets.length && kgOf(sets[i]) < 0.9 * mx) i++;
+    return sets.length - i;
+  }
+
+  // ---------- 5. 주간 게이지 ----------
+  function mergeByName(exercises, keepAll) {
+    const m = new Map();
+    for (const ex of exercises || []) {
+      const sets = (ex.sets || []).filter((s) => keepAll || repsOf(s) > 0);
+      if (!sets.length) continue;
+      if (m.has(ex.name)) m.get(ex.name).push(...sets); else m.set(ex.name, sets.slice());
+    }
+    return m;
+  }
+  function weekGauge(workouts, monday, userDict) {
+    const sunday = addDays(monday, 6);
+    const g = {};
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < monday || w.date > sunday) continue;
+      for (const [name, sets] of mergeByName(w.exercises)) {
+        if (isCardioExercise(name, sets)) continue;
+        const p = partOf(name, userDict);
+        g[p] = (g[p] || 0) + workSets(sets);
+      }
+    }
+    return g;
+  }
+
+  // ---------- 6. 볼륨 보존 역산 ----------
+  function volumePreserve(sets) {
+    const ss = (sets || []).filter((s) => repsOf(s) > 0);
+    const S = ss.length;
+    const R = ss.reduce((a, s) => a + repsOf(s), 0);
+    const V = ss.reduce((a, s) => a + kgOf(s) * repsOf(s), 0);
+    const r = S ? Math.round(R / S) : 0;
+    if (!S) return { volume: 0, totalReps: 0, avgKg: null, sets: 0, reps: 0, recalc: null, errPct: 0, bodyweight: true };
+    if (!ss.some((s) => kgOf(s) > 0)) return { volume: 0, totalReps: R, avgKg: null, sets: S, reps: r, recalc: null, errPct: 0, bodyweight: true };
+    let W = round1(V / R);
+    // v2.8 자가검증: 재계산이 총 Volume 의 ±5% 밖이면 W 를 V ÷ (S × r) 로 미세 보정한다(노션 스킬과 같은 값)
+    if (V && Math.abs(W * S * r - V) / V > 0.05) W = round1(V / (S * r));
+    const recalc = round1(W * S * r);
+    const errPct = V ? round1(((recalc - V) / V) * 100) : 0;
+    return { volume: round1(V), totalReps: R, avgKg: W, sets: S, reps: r, recalc, errPct, bodyweight: false };
+  }
+
+  // ---------- 유산소 종목 가려내기 ----------
+  const CARDIO_NAME = /러닝|런닝|트레드밀|treadmill|\brun|cycl|bike|사이클|싸이클|로잉|rowing|elliptical|일립티컬|걷기|워킹|walk|천국의 계단|stair|줄넘기|jump rope|수영|swim|유산소|hiking|등산/i;
+  const isCardioSet = (s) => !!s && ((+s.km > 0) || (+s.sec > 0 && !(+s.reps > 0) && !(+s.kg > 0)));
+  function isCardioExercise(name, sets) {
+    if (!sets || !sets.length) return false;
+    if (Array.isArray(sets[0])) return false;
+    if (sets.every((s) => isCardioSet(s))) return partOf(name) !== '복근' || /러닝|트레드밀|treadmill|run/i.test(name);
+    return false;
+  }
+
+  // ---------- 7. 메인 고르기 ----------
+  function exVolume(sets) {
+    const ss = (sets || []).filter((s) => repsOf(s) > 0);
+    const v = ss.reduce((a, s) => a + kgOf(s) * repsOf(s), 0);
+    if (v > 0) return v;
+    return ss.reduce((a, s) => a + repsOf(s), 0); // 맨몸은 횟수 합
+  }
+  function pickMains(exercises, partFn) {
+    const pf = partFn || ((n) => partOf(n));
+    const items = [];
+    for (const [name, sets] of mergeByName(exercises)) {
+      if (isCardioExercise(name, sets)) continue;
+      const part = pf(name);
+      const vp = volumePreserve(sets);
+      items.push({ name, part, sets, volume: exVolume(sets), vp });
+    }
+    const abs = items.filter((x) => x.part === '복근');
+    const absTotal = abs.reduce((a, x) => a + x.vp.totalReps, 0);
+    const absOnly = abs.length > 0 && abs.length === items.length;
+    // 복근 종목도 볼륨 순으로 메인에 넣는다(노션 기록 15일 중 11일이 그랬다, 케이블 크런치는 운동 목표도 있다).
+    //   복근 횟수 합계는 따로 채운다. 근력 종목이 5개를 넘으면 복근은 뒤로 밀려 세부 기록에만 남는다
+    let pool = items.slice();
+    if (items.length - abs.length >= 5) pool = items.filter((x) => x.part !== '복근').concat(abs);
+    pool.sort((a, b) => (items.length - abs.length >= 5 && (a.part === '복근') !== (b.part === '복근') ? (a.part === '복근' ? 1 : -1) : b.volume - a.volume));
+    const parts = [...new Set(pool.map((x) => x.part))];
+    let ordered = pool.slice();
+    if (parts.length >= 2) {
+      const first = pool[0];
+      const second = pool.find((x) => x.part !== first.part);
+      ordered = [first, second, ...pool.filter((x) => x !== first && x !== second)];
+    }
+    const mk = (x) => ({ name: x.name, part: x.part, kg: x.vp.avgKg, sets: x.vp.sets, reps: x.vp.reps, volume: x.volume });
+    return { mains: ordered.slice(0, 5).map(mk), rest: ordered.slice(5).map(mk), absTotal, absOnly };
+  }
+
+  // ---------- 8. 세부 기록 글 ----------
+  const cleanName = (n) => String(n || '').replace(/[|•→]/g, ' ').replace(/:/g, ' -').replace(/,\s+/g, ',').replace(/\s+/g, ' ').trim();
+  function setsText(sets) {
+    const ss = sets.filter((s) => repsOf(s) > 0);
+    const allBw = ss.length > 0 && ss.every((s) => !(kgOf(s) > 0));
+    if (allBw) return ss.length >= 2 ? '맨몸 ' + ss.map(repsOf).join(' / ') : '맨몸 0kg×' + repsOf(ss[0]);
+    return ss.map((s) => fmtKg(kgOf(s)) + 'kg×' + repsOf(s)).join(' / ');
+  }
+  function exerciseLine(name, sets) {
+    const vp = volumePreserve(sets);
+    const head = '• ' + cleanName(name) + ': ' + setsText(sets);
+    if (vp.bodyweight) return head + ' → 총 ' + vp.totalReps + '회 (' + vp.sets + '세트, 평균 ' + vp.reps + '회 → ' + vp.sets + '세트×' + vp.reps + '회)';
+    return head + ' → 총 Volume ' + fmtInt(vp.volume) + 'kg (' + vp.sets + '세트, 총 ' + vp.totalReps + '회, 평균 ' + fmtKg(vp.avgKg) + 'kg → ' + vp.sets + '세트×' + vp.reps + '회)';
+  }
+  function manualCardio(workout) {
+    const c = (workout && workout.cardio) || {};
+    const min = round2((+c.min || 0) + (+c.sec || 0) / 60);
+    return { min: min || null, km: +c.km || null, steps: +c.steps || null };
+  }
+  function cardioSummary(workout) {
+    const c = manualCardio(workout);
+    const bits = [];
+    if (c.min) bits.push(c.min + '분');
+    if (c.km) bits.push(c.km + 'km');
+    if (c.steps) bits.push('걸음 ' + fmtInt(c.steps) + '보');
+    return bits.join(', ');
+  }
+  function detailText(day) {
+    const out = [];
+    const note = String((day && day.note) || '').replace(/[|•]/g, ' ').trim();
+    if (note) note.split(/\n+/).forEach((l, i) => { if (l.trim()) out.push('◦ ' + (i === 0 ? '메모: ' : '') + l.trim()); });
+    for (const [name, sets] of mergeByName(day.exercises, true)) {
+      if (isCardioExercise(name, sets)) {
+        const bits = [];
+        const sec = sets.reduce((a, s) => a + (+s.sec || 0), 0), km = round3(sets.reduce((a, s) => a + (+s.km || 0), 0));
+        if (sec) bits.push(round2(sec / 60) + '분');
+        if (km) bits.push(km + 'km');
+        out.push('• ' + cleanName(name) + ': ' + (bits.join(', ') || '기록'));
+      } else if (sets.every((s) => !(repsOf(s) > 0))) {
+        const secs = sets.map((s) => (+s.sec > 0 ? s.sec + '초' : '')).filter(Boolean);
+        if (secs.length) out.push('• ' + cleanName(name) + ': ' + secs.join(' / '));
+      } else out.push(exerciseLine(name, sets.filter((s) => repsOf(s) > 0)));
+    }
+    const cs = cardioSummary(day);
+    if (day.futsal) out.push('• 풋살' + (cs ? ' ' + cs : ''));
+    else if (cs) out.push('• 유산소: ' + cs);
+    if (day.hevyUrl) out.push('• Hevy: ' + day.hevyUrl);
+    return out.join('\n');
+  }
+
+  // ---------- 9. 하루 기록 ----------
+  function cardioOf(workout) {
+    const c = (workout && workout.cardio) || {};
+    let min = 0, km = 0;
+    for (const ex of (workout && workout.exercises) || []) {
+      if (!isCardioExercise(ex.name, ex.sets)) continue;
+      for (const s of ex.sets) { min += (+s.sec || 0) / 60; km += +s.km || 0; }
+    }
+    min += (+c.min || 0) + (+c.sec || 0) / 60;
+    km += +c.km || 0;
+    const steps = +c.steps || 0;
+    if (!km && steps) km = round1(steps * 0.00072);
+    return { min: min ? round2(min) : null, km: km ? round3(km) : null, steps: steps || null };
+  }
+  const TAG_OF = { '하체': '하체', '가슴': '가슴', '등': '등', '어깨': '어깨', '후면어깨': '어깨', '복근': '복근' };
+  function toDayRecord(workout, opts) {
+    opts = opts || {};
+    const goalNames = opts.goalNames || [];
+    const canon = (n) => canonicalName(n, goalNames, opts.aliasDict) || n;
+    // 같은 운동 목표로 이어지는 종목(바벨과 스미스 머신 벤치 등)은 목표 이름으로 합쳐서 메인을 고른다
+    const origOf = new Map();
+    const exs = (workout.exercises || []).map((ex) => { const c = canon(ex.name); if (!origOf.has(c)) origOf.set(c, ex.name); return { ...ex, name: c }; });
+    const pf = (n) => { const a = partOf(origOf.get(n) || n, opts.userDict); return a !== '기타' ? a : partOf(n, opts.userDict); };
+    const picked = pickMains(exs, pf);
+    const cardio = cardioOf(workout);
+    const futsal = !!workout.futsal || /풋살|futsal/i.test(workout.title || '');
+    let mains = picked.mains.map((m) => ({ name: m.name, kg: m.kg, sets: m.sets, reps: m.reps, hevyName: origOf.get(m.name) || m.name, part: m.part }));
+    const hasStrength = mains.length > 0;
+    // 부위 태그: 메인 순서대로, 복근은 끝
+    const tags = [];
+    for (const m of picked.mains) {
+      const t = TAG_OF[m.part];
+      if (t && t !== '복근' && !tags.includes(t)) tags.push(t);
+    }
+    const hasAbs = picked.absTotal > 0;
+    if (!tags.length && picked.mains.some((m) => m.part === '팔')) tags.push('상체');
+    if (hasAbs && !tags.includes('복근')) tags.push('복근');
+    let parts = tags;
+    const types = [];
+    if (hasStrength) types.push('근력');
+    if (futsal) {
+      types.push('풋살');
+      mains = [{ name: '풋살', kg: null, sets: null, reps: null, hevyName: '', part: '전신' }, ...mains].slice(0, 5);
+      parts = ['전신', ...tags];
+    }
+    if (futsal || cardio.min || cardio.km) types.push('유산소');
+    const names = mains.map((m) => m.name);
+    const matched = names.filter((n) => goalNames.includes(n));
+    const newGoals = names.filter((n) => !goalNames.includes(n));
+    return {
+      date: workout.date, time: workout.time || '',
+      mains, absTotal: picked.absTotal || 0, parts, types,
+      cardio, futsal, detail: detailText({ ...workout, futsal }),
+      goalNames: matched, newGoals, note: workout.note || '',
+    };
+  }
+
+  // ---------- 10. 운동 목표 이름 맞추기 ----------
+  function matchGoal(hevyName, goalNames, aliasDict) {
+    const name = String(hevyName || '').trim();
+    if (aliasDict && Object.prototype.hasOwnProperty.call(aliasDict, name)) {
+      const a = aliasDict[name];
+      return a ? { name: a, how: 'alias' } : { name: null, how: 'new' };
+    }
+    const goals = goalNames || [];
+    if (goals.includes(name)) return { name, how: 'exact' };
+    const strip = (s) => String(s).replace(/\s+/g, '');
+    const g3 = goals.find((g) => strip(g) === strip(name));
+    if (g3) return { name: g3, how: 'nospace' };
+    const hTag = eqTag(parenOf(name));
+    const g4 = goals.find((g) => nz(g) === nz(name) && (!eqTag(parenOf(g)) || eqTag(parenOf(g)) === hTag));
+    if (g4) return { name: g4, how: 'base' };
+    return { name: null, how: 'none' };
+  }
+  function canonicalName(hevyName, goalNames, aliasDict) { return matchGoal(hevyName, goalNames, aliasDict).name; }
+  // 지난 노션 기록에서 「Hevy 이름 → 그날 메인에 쓴 운동 목표 이름」 짝을 배운다(가져오기 때).
+  //   1) 괄호를 뺀 이름이 같은 메인이 있고 그 메인이 지금 맞추기 결과와 다르면 그 메인으로
+  //   2) 서로 못 맞춘 세부 종목 1개와 메인 1개가 남으면 둘을 잇는다. 같은 이름은 가장 최근 기록을 따른다
+  function learnAliases(records, goalNames) {
+    const goals = goalNames || [];
+    const out = {};
+    const recs = (records || []).slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const r of recs) {
+      const mains = (r.mains || []).map((m) => m && m.name).filter((n) => n && goals.includes(n));
+      const names = Object.keys(r.sets || {});
+      const usedM = new Set(), leftE = [];
+      for (const e of names) {
+        const now = matchGoal(e, goals, null).name;
+        if (now && mains.includes(now)) { usedM.add(now); delete out[e]; continue; } // 최근에 제 이름 그대로 썼으면 별칭을 지운다
+        const m = mains.find((x) => !usedM.has(x) && nz(x) === nz(e));
+        if (m) { usedM.add(m); if (m !== e) out[e] = m; continue; }
+        leftE.push(e);
+      }
+      const leftM = mains.filter((x) => !usedM.has(x));
+      // 남은 짝은 「아직 어떤 목표에도 안 맞는 이름」이고 부위가 같을 때만 잇는다(노션 AI 가 메인에 없는 종목을 넣은 날 잘못 잇지 않게)
+      if (leftE.length === 1 && leftM.length === 1 && leftE[0] !== leftM[0]) {
+        const e = leftE[0], m = leftM[0], pe = partOf(e), pm = partOf(m);
+        if (!matchGoal(e, goals, null).name && pe !== '기타' && pe === pm) out[e] = m;
+      }
+    }
+    return out;
+  }
+
+  // ---------- 11. e1RM, 성장 ----------
+  function e1rm(kg, reps) {
+    kg = +kg; reps = +reps;
+    if (!(kg > 0) || !(reps >= 3 && reps <= 12)) return null;
+    return kg * (1 + reps / 30);
+  }
+  const GROWTH = [
+    ['벤치', (n) => /벤치|bench/i.test(n) && !/인클라인|덤벨|스미스|incline|dumbbell|smith/i.test(n)],
+    ['스쿼트', (n) => /스쿼트|squat/i.test(n) && !/불가리안|스플릿|split|bulgarian/i.test(n)],
+    ['루마니안', (n) => /루마니안|romanian/i.test(n)],
+  ];
+  function weekBest(workouts, monday) {
+    const sunday = addDays(monday, 6);
+    const best = {};
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < monday || w.date > sunday) continue;
+      for (const ex of w.exercises || []) {
+        for (const [key, test] of GROWTH) {
+          if (!test(ex.name)) continue;
+          for (const s of ex.sets || []) {
+            const e = e1rm(kgOf(s), repsOf(s));
+            if (e !== null && (best[key] === undefined || e > best[key])) best[key] = e;
+          }
+        }
+      }
+    }
+    return best;
+  }
+  function buildWeeks(workouts, mondays, userDict) {
+    return mondays.map((monday) => ({ monday, gauge: weekGauge(workouts, monday, userDict), best: weekBest(workouts, monday) }));
+  }
+
+  // ---------- 12. 주간 점수 ----------
+  const KEY3 = ['하체', '가슴', '등'];
+  const THRESHOLDS = [0, 1, 3, 6, 10, 15];
+  function hasGrowth(weeks, i) {
+    const best = weeks[i].best || {};
+    for (const k of Object.keys(best)) {
+      const v = best[k];
+      if (!isNum(v)) continue;
+      const prior = weeks.slice(Math.max(0, i - 4), i).map((x) => x.best && x.best[k]).filter(isNum);
+      if (prior.length && v > Math.max(...prior)) return true;
+    }
+    return false;
+  }
+  function weekScores(weeks) {
+    let score = 0;
+    return weeks.map((w, i) => {
+      const g = w.gauge || {};
+      const sum = KEY3.reduce((a, p) => a + Math.min(10, g[p] || 0), 0); // 30 이 만점
+      // 쉼 주는 디렉터가 누른 「이번 주 쉼」만이다(R3). 운동을 안 한 주는 쉼이 아니라 과락이다
+      const rest = !!w.rest;
+      let delta = 0, growth = false, low = false;
+      if (!rest) {
+        low = KEY3.some((p) => (g[p] || 0) < 3);
+        if (low) delta = -1;
+        else {
+          if (sum >= 24) delta += 1; else if (sum < 15) delta -= 1;
+          growth = sum >= 24 && hasGrowth(weeks, i); // 성장 보너스는 좋은 주에만
+          if (growth) delta += 1;
+        }
+      }
+      score = Math.max(0, score + delta);
+      const level = THRESHOLDS.filter((t) => score >= t).length;
+      return { monday: w.monday, score, delta, rate: round2(sum / 30), growth, low, rest, level, nextAt: THRESHOLDS[level] === undefined ? null : THRESHOLDS[level] };
+    });
+  }
+
+  // ---------- 노션 기록 행에서 주 단위 풋살 횟수 ----------
+  function weekFutsal(workouts, monday) {
+    const sunday = addDays(monday, 6);
+    return (workouts || []).filter((w) => w && w.futsal && w.date >= monday && w.date <= sunday).length;
+  }
+
+  return {
+    VERSION: '0.1.0', PART_LIST,
+    round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
+    parseHevy, parseHevyDate, parseSetLine,
+    parseDetail, parseSetsDetail, parseDetailWarn,
+    partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf,
+    matchGoal, canonicalName, nz, eqTag,
+    e1rm, weekBest, buildWeeks, weekScores, weekFutsal, isCardioExercise, mergeByName, learnAliases,
+    THRESHOLDS,
+  };
+});
