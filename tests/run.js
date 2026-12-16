@@ -1,0 +1,764 @@
+/* 운동멱살 시험. node tests/run.js (바깥 패키지 없음, node 내장만)
+ * 공개 시험은 가짜 자료로 돌고, 비공개 시험은 tests/fixtures/private 가 있을 때만 돈다(없으면 건너뜀으로 센다). */
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+const root = path.resolve(__dirname, '..');
+const core = require(path.join(root, 'www', 'js', 'core.js'));
+const { createFakeNotion } = require('./fake_notion.js');
+const { build } = require(path.join(root, 'tools', 'build.js'));
+
+const PRIVATE = path.join(__dirname, 'fixtures', 'private');
+const hasPrivate = fs.existsSync(path.join(PRIVATE, 'notion_rows.json')) && fs.existsSync(path.join(PRIVATE, 'expected.json')) && fs.existsSync(path.join(PRIVATE, 'goals.json'));
+
+const queue = [];
+function test(name, fn, opts) { queue.push({ name, fn, skip: opts && opts.skip }); }
+const eq = assert.deepEqual;
+const set = (kg, reps, type) => ({ kg, reps, sec: null, km: null, type: type || 'n' });
+const mkEx = (name, sets) => ({ name, note: '', sets });
+
+// ============ 1. parseHevy ============
+test('parseHevy: 한국어 모양', () => {
+  const r = core.parseHevy('하체 운동 🔥\n2026년 12월 15일 월요일 19:02\n\n스쿼트 (바벨)\n세트 1: 60 kg x 5\n세트 2: 80kg × 5\n\n벤치 프레스 (바벨)\n"어깨 불편"\n세트 1: 40 kg x 10\n\nhttps://hevy.com/workout/abc-123\n@hevyapp');
+  assert.equal(r.title, '하체 운동 🔥');
+  assert.equal(r.date, '2026-12-15'); assert.equal(r.time, '19:02');
+  assert.equal(r.hevyUrl, 'https://hevy.com/workout/abc-123');
+  assert.equal(r.exercises.length, 2);
+  assert.equal(r.exercises[0].name, '스쿼트 (바벨)');
+  eq(r.exercises[0].sets.map((s) => [s.kg, s.reps]), [[60, 5], [80, 5]]);
+  assert.equal(r.exercises[1].note, '어깨 불편');
+  eq(r.bad, []);
+});
+test('parseHevy: 한국어 오전 오후', () => {
+  assert.equal(core.parseHevy('t\n2026년 12월 15일 월요일 오후 7:02\n\n스쿼트\n세트 1: 60 kg x 5').time, '19:02');
+  assert.equal(core.parseHevy('t\n2026년 12월 15일 월요일 오전 6:15\n\n스쿼트\n세트 1: 60 kg x 5').time, '06:15');
+});
+test('parseHevy: 영어 모양과 날짜', () => {
+  const r = core.parseHevy('Evening Workout\nMonday, Dec 15, 2026 at 7:02pm\n\nSquat (Barbell)\nSet 1: 60kg × 5\nSet 2: 62.5 kg x 4\n\nBench Press\nSet 1: 6 reps');
+  assert.equal(r.date, '2026-12-15'); assert.equal(r.time, '19:02');
+  eq(r.exercises[0].sets.map((s) => [s.kg, s.reps]), [[60, 5], [62.5, 4]]);
+  eq(r.exercises[1].sets.map((s) => [s.kg, s.reps]), [[null, 6]]);
+  eq(r.bad, []);
+});
+test('parseHevy: 프랑스어 꼴', () => {
+  const r = core.parseHevy('Séance du soir\nLe lundi 16 nov. 2026 à 16:17\n\nDéveloppé couché (Barre)\nSérie 1: 5 kg x 4\nSérie 2: 7,5 kg x 6');
+  assert.equal(r.date, '2026-11-16'); assert.equal(r.time, '16:17');
+  eq(r.exercises[0].sets.map((s) => [s.kg, s.reps]), [[5, 4], [7.5, 6]]);
+  eq(r.bad, []);
+});
+test('parseHevy: 여러 달 이름', () => {
+  const t = (line, d) => assert.equal(core.parseHevy('x\n' + line + '\n\nA\nSet 1: 1 kg x 1').date, d);
+  t('Sunday, Jan 3, 2027 at 6:00am', '2027-01-03');
+  t('Le mardi 1 déc. 2026 à 08:05', '2026-12-01');
+  t('Montag, 2. März 2026 um 18:30', '2026-03-02');
+  t('lunes, 14 de septiembre de 2026, 7:15', '2026-09-14');
+  t('2026-10-03 20:11', '2026-10-03');
+});
+test('parseHevy: lb 는 kg 로, 소수 첫째 자리', () => {
+  const r = core.parseHevy('t\nMonday, Dec 15, 2026 at 7:02pm\n\nBench\nSet 1: 135 lbs x 5\nSet 2: 225 lb × 3');
+  eq(r.exercises[0].sets.map((s) => [s.kg, s.reps]), [[61.2, 5], [102.1, 3]]);
+});
+test('parseHevy: 워밍업 W, 드롭 D, 실패 F 표시', () => {
+  const r = core.parseHevy('t\n2026년 12월 15일 월요일 19:02\n\n스쿼트\n세트 W: 20 kg x 10\n세트 1: 60 kg x 5\nSet D: 40kg x 8\nSet 3 [F]: 60 kg x 3\nSet 4 (Warm up): 30 kg x 8\n세트 5: 70 kg x 2 [D]\nSet 6: 50 kg x 6 F');
+  eq(r.exercises[0].sets.map((s) => s.type), ['w', 'n', 'd', 'f', 'w', 'd', 'f']);
+  eq(r.exercises[0].sets.map((s) => s.reps), [10, 5, 8, 3, 8, 2, 6]);
+  eq(r.bad, []);
+});
+test('parseHevy: 맨몸 횟수만', () => {
+  const r = core.parseHevy('t\n2026년 12월 15일 월요일 19:02\n\n턱걸이\n세트 1: 12회\n세트 2: 8 reps\nSet 3: BW x 6\n세트 4: 10');
+  eq(r.exercises[0].sets.map((s) => [s.kg, s.reps]), [[null, 12], [null, 8], [0, 6], [null, 10]]);
+});
+test('parseHevy: 시간과 거리', () => {
+  const r = core.parseHevy('t\nMonday, Dec 15, 2026 at 7:02pm\n\nPlank\nSet 1: 6min 49s\nSet 2: 45s\n\nRunning\nSet 1: 1.2 km | 10:00\nSet 2: 3 mi\nSet 3: 1h 5min');
+  eq(r.exercises[0].sets.map((s) => s.sec), [409, 45]);
+  assert.equal(r.exercises[1].sets[0].km, 1.2); assert.equal(r.exercises[1].sets[0].sec, 600);
+  assert.equal(r.exercises[1].sets[1].km, 4.828);
+  assert.equal(r.exercises[1].sets[2].sec, 3900);
+  eq(r.bad, []);
+});
+test('parseHevy: 못 읽는 줄은 bad 로', () => {
+  const r = core.parseHevy('t\n2026년 12월 15일 월요일 19:02\n\n스쿼트\n세트 1: 60 kg x 5\n세트 2: 60 kg x\n세트 3: ???\n\n플랭크\n\n레그 프레스\n세트 1: 100 kg x 10');
+  assert.equal(r.exercises.length, 2);
+  eq(r.exercises[0].sets.length, 1);
+  eq(r.bad.map((b) => b.line), ['세트 2: 60 kg x', '세트 3: ???', '플랭크']);
+  assert.ok(r.bad[0].idx >= 0);
+  assert.equal(r.bad[2].why, '세트가 없음');
+});
+test('parseHevy: 날짜를 못 읽으면 bad', () => {
+  const r = core.parseHevy('제목\n날짜 없음\n\n스쿼트\n세트 1: 60 kg x 5');
+  assert.equal(r.date, ''); assert.ok(r.bad.some((b) => b.idx === -1));
+});
+test('parseHevy: 이름 줄이 세트처럼 보이면 안 된다', () => {
+  const r = core.parseHevy('t\n2026년 12월 15일 월요일 19:02\n\nNote: 좋음\n세트 1: 10 kg x 10');
+  assert.equal(r.exercises[0].name, 'Note: 좋음');
+});
+
+// ============ 2. parseDetail (헬스 코치 동작 그대로) ============
+test('parseDetail: 옛 형식과 새 형식', () => {
+  eq(core.parseDetail('• 벤치프레스(바벨): 60×8 / 80×5 → 총 1,000 vol'), { '벤치프레스(바벨)': [[60, 8], [80, 5]] });
+  eq(core.parseDetail('• 벤치 프레스 (바벨): 60kg×5 / 85kg×5 / 85kg×5 → 총 Volume 1,150kg (3세트, 총 15회, 평균 76.7kg → 3세트×5회)'), { '벤치 프레스 (바벨)': [[60, 5], [85, 5], [85, 5]] });
+  eq(core.parseDetail('• 스쿼트: 85kg×5×4세트'), { '스쿼트': [[85, 5], [85, 5], [85, 5], [85, 5]] });
+  eq(core.parseDetail('• 레그컬: 13.6kg×15\u00b713\u00b711\u00b710회'), { '레그컬': [[13.6, 15], [13.6, 13], [13.6, 11], [13.6, 10]] });
+  eq(core.parseDetail('• 턱걸이: 12 / 8 / 2 → 총 22회'), { '턱걸이': [[0, 12], [0, 8], [0, 2]] });
+  eq(core.parseDetail('◦ 메모: 5x5 좋았다\n• 출처: Hevy https://hevy.com/workout/x'), {});
+});
+test('parseDetail: 경고(요약 세트 수와 다르면)', () => {
+  assert.equal(core.parseDetailWarn('• A: 60×5 / 60×5 → 총 600 (3세트\u00b7총15회)').length, 1);
+});
+
+// ============ 3. partOf ============
+test('partOf: 헬스 코치 순서와 팔, 사전, 기타', () => {
+  const p = (n, d) => core.partOf(n, d);
+  assert.equal(p('리버스 펙덱 플라이(머신)'), '후면어깨');
+  assert.equal(p('케이블 크런치'), '복근');
+  assert.equal(p('행잉 레그 레이즈'), '복근');
+  assert.equal(p('레터럴 레이즈'), '어깨');
+  assert.equal(p('벤치프레스(바벨)'), '가슴');
+  assert.equal(p('버터플라이(펙덱 플라이)'), '가슴');
+  assert.equal(p('랫풀다운(머신)'), '등');
+  assert.equal(p('스쿼트'), '하체');
+  assert.equal(p('라잉 레그 컬'), '하체'); // 팔은 하체 뒤에만 본다
+  assert.equal(p('바벨 컬'), '팔');
+  assert.equal(p('케이블 푸시다운'), '팔');
+  assert.equal(p('오버헤드 트라이셉 익스텐션'), '팔');
+  assert.equal(p('오버헤드 프레스'), '기타');
+  assert.equal(p('오버헤드 프레스', { '오버헤드 프레스': '어깨' }), '어깨');
+  assert.equal(p('바벨 컬', { '바벨 컬': '등' }), '등'); // 디렉터가 고른 부위가 맨 먼저
+  assert.equal(p('오버헤드 프레스 (바벨)', { '오버헤드프레스(덤벨)': '어깨' }), '기타');
+});
+
+// ============ 4. workSets ============
+test('workSets: 90% 미만 앞쪽 세트를 뺀다', () => {
+  assert.equal(core.workSets([[60, 5], [80, 5], [85, 5], [85, 5]]), 3);
+  assert.equal(core.workSets([[60, 5], [60, 5]]), 2);
+  assert.equal(core.workSets([[0, 12], [0, 10]]), 2);
+  assert.equal(core.workSets([]), 0);
+  assert.equal(core.workSets([[85, 5], [60, 5], [85, 5]]), 3); // 앞쪽만 뺀다
+  assert.equal(core.workSets([set(60, 5), set(80, 5)]), 1); // 객체 모양도 된다
+});
+
+// ============ 5. weekGauge ============
+test('weekGauge: 월~일 경계와 부위 합', () => {
+  const ws = [
+    { date: '2026-12-13', exercises: [mkEx('스쿼트', [set(100, 5)])] }, // 앞 주 일요일
+    { date: '2026-12-14', exercises: [mkEx('스쿼트', [set(60, 5), set(100, 5), set(100, 5)]), mkEx('벤치프레스(바벨)', [set(60, 5), set(60, 5)])] }, // 월요일
+    { date: '2026-12-20', exercises: [mkEx('랫풀다운(머신)', [set(50, 10), set(50, 10)]), mkEx('스쿼트', [set(100, 5)])] }, // 일요일
+    { date: '2026-12-21', exercises: [mkEx('스쿼트', [set(100, 5)])] }, // 다음 주 월요일
+  ];
+  eq(core.weekGauge(ws, '2026-12-14'), { '하체': 3, '가슴': 2, '등': 2 });
+});
+test('weekGauge: 같은 종목이 두 번 나오면 합쳐서 센다(헬스 코치와 같다)', () => {
+  const ws = [{ date: '2026-12-14', exercises: [mkEx('스쿼트', [set(60, 5), set(100, 5)]), mkEx('스쿼트', [set(60, 5), set(100, 5)])] }];
+  eq(core.weekGauge(ws, '2026-12-14'), { '하체': 3 }); // 따로 세면 1 + 1
+});
+test('weekGauge: 유산소 종목과 횟수 없는 세트는 세지 않는다', () => {
+  const ws = [{ date: '2026-12-14', exercises: [mkEx('트레드밀', [{ kg: null, reps: null, sec: 600, km: 1.2, type: 'n' }]), mkEx('플랭크', [{ kg: null, reps: null, sec: 60, km: null, type: 'n' }])] }];
+  eq(core.weekGauge(ws, '2026-12-14'), {});
+});
+test('날짜 도구', () => {
+  assert.equal(core.mondayOf('2026-12-20'), '2026-12-14');
+  assert.equal(core.mondayOf('2026-12-14'), '2026-12-14');
+  assert.equal(core.mondayOf('2026-12-21'), '2026-12-21');
+  assert.equal(core.addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(core.kstDate('2026-12-14T15:30:00.000Z'), '2026-12-15');
+  assert.equal(core.kstDate('2026-09-28T17:24:00.000+09:00'), '2026-09-28');
+});
+
+// ============ 6. volumePreserve ============
+test('volumePreserve: 벤치 예', () => {
+  const v = core.volumePreserve([[60, 3], [80, 4], [75, 5], [75, 4], [72.5, 2], [70, 4], [60, 5]]);
+  assert.equal(v.volume, 1900); assert.equal(v.avgKg, 70.4); assert.equal(v.sets, 7); assert.equal(v.reps, 4); assert.equal(v.errPct, 3.7);
+});
+test('volumePreserve: 레터럴 체스트 프레스 예', () => {
+  const v = core.volumePreserve([[30, 7], [30, 5], [25, 7], [25, 5], [25, 5]]);
+  assert.equal(v.volume, 785); assert.equal(v.avgKg, 27.1); assert.equal(v.sets, 5); assert.equal(v.reps, 6); assert.equal(v.errPct, 3.6);
+});
+test('volumePreserve: 맨몸은 무게 없이 세트와 횟수', () => {
+  const v = core.volumePreserve([[0, 12], [0, 8], [0, 2]]);
+  assert.equal(v.bodyweight, true); assert.equal(v.avgKg, null); assert.equal(v.sets, 3); assert.equal(v.reps, 7); assert.equal(v.totalReps, 22);
+  assert.equal(core.volumePreserve([set(null, 10), set(null, 12)]).bodyweight, true);
+});
+
+// ============ 7. pickMains ============
+test('pickMains: 1, 2번은 서로 다른 부위의 대표', () => {
+  const exs = [
+    mkEx('벤치프레스(바벨)', [set(80, 5), set(80, 5), set(80, 5)]), // 1200 가슴
+    mkEx('인클라인 덤벨 프레스', [set(30, 10), set(30, 10), set(30, 10)]), // 900 가슴
+    mkEx('체스트 프레스(머신)', [set(50, 10), set(50, 10)]), // 1000 가슴
+    mkEx('랫풀다운(머신)', [set(40, 10), set(40, 10)]), // 800 등
+    mkEx('케이블 크런치', [set(50, 15), set(50, 15)]), // 복근
+  ];
+  const r = core.pickMains(exs, (n) => core.partOf(n));
+  eq(r.mains.map((m) => m.name), ['케이블 크런치', '벤치프레스(바벨)', '체스트 프레스(머신)', '인클라인 덤벨 프레스', '랫풀다운(머신)']); // 복근도 볼륨 순으로 메인
+  const r5 = core.pickMains(exs.concat([mkEx('스쿼트', [set(60, 5)])]), (n) => core.partOf(n));
+  eq(r5.mains.map((m) => m.name), ['벤치프레스(바벨)', '랫풀다운(머신)', '체스트 프레스(머신)', '인클라인 덤벨 프레스', '스쿼트']); // 근력 5개면 복근은 뒤로
+  assert.equal(r5.absTotal, 30);
+  assert.equal(r.absTotal, 30);
+  assert.equal(r.mains[1].sets, 3); assert.equal(r.mains[1].kg, 80);
+});
+test('pickMains: 한 부위뿐이면 볼륨 순, 6번째부터는 메인 밖', () => {
+  const exs = [];
+  for (let i = 1; i <= 7; i++) exs.push(mkEx('체스트 프레스 ' + i, [set(10 * i, 10)]));
+  const r = core.pickMains(exs, () => '가슴');
+  eq(r.mains.map((m) => m.name), ['체스트 프레스 7', '체스트 프레스 6', '체스트 프레스 5', '체스트 프레스 4', '체스트 프레스 3']);
+  assert.equal(r.rest.length, 2);
+});
+test('pickMains: 맨몸은 횟수 합, 유산소 종목은 제외', () => {
+  const exs = [mkEx('턱걸이', [set(null, 10), set(null, 10), set(null, 8)]), mkEx('트레드밀', [{ kg: null, reps: null, sec: 600, km: 1, type: 'n' }])];
+  const r = core.pickMains(exs, () => '등');
+  eq(r.mains.map((m) => m.name), ['턱걸이']);
+  assert.equal(r.mains[0].kg, null); assert.equal(r.mains[0].sets, 3); assert.equal(r.mains[0].reps, 9);
+});
+test('pickMains: 복근만 한 날은 메인이 비지 않는다', () => {
+  const r = core.pickMains([mkEx('케이블 크런치', [set(50, 15), set(50, 15)])], (n) => core.partOf(n));
+  assert.equal(r.mains.length, 1); assert.equal(r.absTotal, 30);
+});
+
+// ============ 8. detailText ============
+const sampleWorkout = () => ({
+  date: '2026-12-15', time: '19:02', title: '하체', note: '컨디션 좋음 5x5', hevyUrl: 'https://hevy.com/workout/abc',
+  exercises: [
+    mkEx('스쿼트 (바벨)', [set(60, 5), set(85, 5), set(85, 5)]),
+    mkEx('턱걸이', [set(null, 12), set(null, 8), set(null, 2)]),
+    mkEx('딥스', [set(null, 12)]),
+    mkEx('레터럴 체스트 프레스 (머신, ISO)', [set(25, 10), set(25, 7), set(30, 5)]),
+    mkEx('케이블 크런치', [set(60, 15), set(55, 14)]),
+    mkEx('런지', [set(20.5, 10), set(0, 8)]),
+    mkEx('트레드밀', [{ kg: null, reps: null, sec: 600, km: 1.2, type: 'n' }]),
+    mkEx('플랭크', [{ kg: null, reps: null, sec: 60, km: null, type: 'n' }]),
+  ],
+  cardio: { min: 20, sec: 30, km: 3.1, steps: 0 }, futsal: false,
+});
+test('detailText: 모양과 가운뎃점 없음', () => {
+  const t = core.detailText(sampleWorkout());
+  assert.ok(t.includes('• 스쿼트 (바벨): 60kg×5 / 85kg×5 / 85kg×5 → 총 Volume 1,150kg (3세트, 총 15회, 평균 76.7kg → 3세트×5회)'), t);
+  assert.ok(t.startsWith('◦ 메모: 컨디션 좋음 5x5'));
+  assert.ok(t.endsWith('• Hevy: https://hevy.com/workout/abc'));
+  assert.ok(!t.includes('\u00b7'));
+});
+test('detailText 와 parseDetail 왕복', () => {
+  const w = sampleWorkout();
+  const got = core.parseDetail(core.detailText(w));
+  const want = {};
+  for (const [name, sets] of core.mergeByName(w.exercises)) {
+    if (core.isCardioExercise(name, sets)) continue;
+    const key = name.replace(/,\s+/g, ',');
+    want[key] = sets.map((s) => [s.kg || 0, s.reps]);
+  }
+  eq(got, want);
+  assert.ok(Object.keys(got).length >= 6);
+});
+test('detailText: 풋살 줄과 유산소 줄', () => {
+  const t = core.detailText({ date: '2026-12-15', exercises: [], futsal: true, cardio: { min: 74, sec: 32, km: 6, steps: 8507 } });
+  assert.ok(t.includes('• 풋살 74.53분, 6km, 걸음 8,507보'), t);
+  eq(core.parseDetail(t), {});
+});
+
+// ============ 9. toDayRecord ============
+test('toDayRecord: 근력 하루', () => {
+  const rec = core.toDayRecord(sampleWorkout(), { goalNames: ['스쿼트', '벤치프레스'], aliasDict: { '스쿼트 (바벨)': '스쿼트' } });
+  assert.equal(rec.date, '2026-12-15'); assert.equal(rec.time, '19:02');
+  assert.equal(rec.mains[0].name, '스쿼트'); // 별칭
+  assert.equal(rec.mains[0].kg, 76.7); assert.equal(rec.mains[0].sets, 3); assert.equal(rec.mains[0].reps, 5);
+  assert.ok(rec.mains.length <= 5);
+  assert.ok(rec.parts.includes('하체') && rec.parts.includes('복근'));
+  assert.equal(rec.absTotal, 29);
+  eq(rec.types, ['근력', '유산소']);
+  assert.equal(rec.cardio.min, 30.5); assert.equal(rec.cardio.km, 4.3);
+  assert.equal(rec.futsal, false);
+  assert.ok(rec.goalNames.includes('스쿼트'));
+  assert.equal(rec.detail, core.detailText({ ...sampleWorkout(), futsal: false }));
+});
+test('toDayRecord: 풋살이면 메인 1 은 풋살, 부위 전신, 보행수로 거리', () => {
+  const rec = core.toDayRecord({ date: '2026-12-12', time: '', exercises: [], futsal: true, cardio: { min: 74, sec: 30, km: 0, steps: 8507 } }, { goalNames: ['풋살'] });
+  assert.equal(rec.mains[0].name, '풋살'); assert.equal(rec.mains[0].kg, null); assert.equal(rec.mains[0].sets, null); assert.equal(rec.mains[0].reps, null);
+  eq(rec.parts, ['전신']); eq(rec.types, ['풋살', '유산소']);
+  assert.equal(rec.cardio.min, 74.5); assert.equal(rec.cardio.km, 6.1); assert.equal(rec.cardio.steps, 8507);
+  assert.equal(rec.futsal, true);
+});
+test('toDayRecord: 풋살과 근력을 같이 한 날', () => {
+  const rec = core.toDayRecord({ date: '2026-12-12', exercises: [mkEx('벤치프레스(바벨)', [set(60, 5)])], futsal: true, cardio: { min: 60, km: 4 } }, {});
+  eq(rec.types, ['근력', '풋살', '유산소']); eq(rec.parts, ['전신', '가슴']);
+  assert.equal(rec.mains[0].name, '풋살'); assert.equal(rec.mains[1].name, '벤치프레스(바벨)');
+});
+test('toDayRecord: 팔만 있으면 상체', () => {
+  const rec = core.toDayRecord({ date: '2026-12-12', exercises: [mkEx('바벨 컬', [set(20, 10), set(20, 8)])] }, {});
+  eq(rec.parts, ['상체']); eq(rec.types, ['근력']);
+});
+test('toDayRecord: 부위 사전', () => {
+  const rec = core.toDayRecord({ date: '2026-12-12', exercises: [mkEx('오버헤드 프레스', [set(40, 8)])] }, { userDict: { '오버헤드 프레스': '어깨' } });
+  eq(rec.parts, ['어깨']);
+});
+
+test('toDayRecord: 같은 목표로 이어지는 종목은 메인 하나로 합친다', () => {
+  const w = { date: '2026-12-12', exercises: [mkEx('벤치 프레스 (바벨)', [set(60, 5), set(70, 5)]), mkEx('벤치 프레스 (스미스 머신)', [set(50, 10)]), mkEx('랫풀다운(머신)', [set(40, 10)])] };
+  const rec = core.toDayRecord(w, { goalNames: ['벤치프레스', '랫풀다운(머신)'] });
+  eq(rec.mains.map((m) => m.name), ['벤치프레스', '랫풀다운(머신)']);
+  assert.equal(rec.mains[0].sets, 3); assert.equal(rec.mains[0].kg, 57.5); assert.equal(rec.mains[0].reps, 7);
+  eq(rec.goalNames, ['벤치프레스', '랫풀다운(머신)']); eq(rec.newGoals, []);
+});
+
+// ============ 10. canonicalName ============
+test('canonicalName: 가짜 목록', () => {
+  const goals = ['랫풀다운(머신)', '랫풀다운', '벤치프레스', '벤치프레스(덤벨)', '인클라인벤치프레스', '스쿼트', '시티드 로우', '케이블 플라이 크로스오버'];
+  const c = (n, a) => core.canonicalName(n, goals, a);
+  assert.equal(c('랫풀다운 (머신)'), '랫풀다운(머신)'); // 띄어쓰기
+  assert.equal(c('랫풀다운 (케이블)'), '랫풀다운'); // 기구가 다르면 기구 없는 목표
+  assert.equal(c('벤치 프레스 (바벨)'), '벤치프레스');
+  assert.equal(c('벤치 프레스 (덤벨)'), '벤치프레스(덤벨)');
+  assert.equal(c('인클라인 벤치 프레스 (스미스 머신)'), '인클라인벤치프레스');
+  assert.equal(c('스쿼트'), '스쿼트'); // 글자 그대로
+  assert.equal(c('새 운동 (바벨)'), null);
+  assert.equal(c('벤치 프레스 (바벨)', { '벤치 프레스 (바벨)': '스쿼트' }), '스쿼트'); // 별칭이 먼저
+  assert.equal(c('시티드 케이블 로우', { '시티드 케이블 로우': '' }), null); // 새 목표로 고정
+  assert.equal(core.canonicalName('스쿼트', [], {}), null);
+  assert.equal(core.matchGoal('랫풀다운 (머신)', goals, {}).how, 'nospace');
+});
+test('canonicalName: 기구가 다른 목표에는 잇지 않는다', () => {
+  assert.equal(core.canonicalName('랫풀다운 (케이블)', ['랫풀다운(머신)'], {}), null);
+  assert.equal(core.canonicalName('벤치 프레스 (바벨)', ['벤치프레스(덤벨)'], {}), null);
+});
+
+// ============ 11. e1rm ============
+test('e1rm 과 성장 종목', () => {
+  assert.equal(core.e1rm(60, 5), 70);
+  assert.equal(core.e1rm(60, 2), null); assert.equal(core.e1rm(60, 13), null); assert.equal(core.e1rm(0, 5), null);
+  const ws = [{ date: '2026-12-14', exercises: [
+    mkEx('벤치 프레스 (바벨)', [set(60, 5), set(80, 3)]), mkEx('인클라인 벤치 프레스 (바벨)', [set(100, 5)]), mkEx('벤치프레스(덤벨)', [set(100, 5)]), mkEx('스미스 벤치', [set(100, 5)]),
+    mkEx('스쿼트', [set(100, 5)]), mkEx('루마니안 데드리프트', [set(100, 12)]), mkEx('랫풀다운', [set(100, 5)]),
+  ] }];
+  const b = core.weekBest(ws, '2026-12-14');
+  assert.equal(Math.round(b['벤치'] * 10) / 10, 88); // 80 x 3
+  assert.equal(Math.round(b['스쿼트'] * 10) / 10, 116.7); assert.equal(b['루마니안'], 140);
+  eq(Object.keys(b).sort(), ['루마니안', '벤치', '스쿼트']);
+});
+
+// ============ 12. weekScores ============
+const W = (monday, g, best, extra) => ({ monday, gauge: g, best: best || {}, ...(extra || {}) });
+test('weekScores: 달성률 80% 이상 +1, 50% 미만 -1, 사이는 그대로', () => {
+  const s = core.weekScores([
+    W('2026-01-05', { '하체': 8, '가슴': 8, '등': 8 }), // 24/30 = 80% +1
+    W('2026-01-12', { '하체': 6, '가슴': 6, '등': 6 }), // 60% 0
+    W('2026-01-19', { '하체': 4, '가슴': 5, '등': 5 }), // 14/30 < 50% -1
+  ]);
+  eq(s.map((x) => x.score), [1, 1, 0]); eq(s.map((x) => x.delta), [1, 0, -1]);
+});
+test('weekScores: 한 부위라도 3 미만이면 -1, 가점 없음, 바닥 0', () => {
+  const s = core.weekScores([
+    W('2026-01-05', { '하체': 10, '가슴': 10, '등': 10 }),
+    W('2026-01-12', { '하체': 10, '가슴': 10, '등': 2 }, { '벤치': 100 }),
+    W('2026-01-19', { '하체': 0, '가슴': 10, '등': 10 }),
+    W('2026-01-26', { '하체': 0, '가슴': 10, '등': 10 }),
+  ]);
+  eq(s.map((x) => x.score), [1, 0, 0, 0]); eq(s.map((x) => x.low), [false, true, true, true]);
+});
+test('weekScores: 성장 보너스(앞 4주 최고보다 크고, 앞 기록이 있을 때만)', () => {
+  const full = { '하체': 10, '가슴': 10, '등': 10 };
+  const s = core.weekScores([
+    W('2026-01-05', full, { '벤치': 100 }), // 앞 기록 없음 +1
+    W('2026-01-12', full, { '벤치': 101 }), // 성장 +2
+    W('2026-01-19', full, { '벤치': 101 }), // 같다 +1
+    W('2026-01-26', full, { '스쿼트': 120 }), // 스쿼트는 앞 기록 없음 +1
+    W('2026-02-02', full, { '벤치': 102 }), // 벤치 앞 4주 최고 101 보다 큼 +2
+  ]);
+  eq(s.map((x) => x.growth), [false, true, false, false, true]);
+  eq(s.map((x) => x.score), [1, 3, 4, 5, 7]);
+});
+test('weekScores: 쉼 주는 그대로, 안 한 주는 과락, 단계 문턱', () => {
+  const full = { '하체': 10, '가슴': 10, '등': 10 };
+  const s = core.weekScores([W('a', full), W('b', {}, {}, { rest: true }), W('c', {}), W('d', full), W('e', full), W('f', full)]);
+  eq(s.map((x) => x.score), [1, 1, 0, 1, 2, 3]);
+  eq(s.map((x) => x.level), [2, 2, 1, 2, 2, 3]);
+  eq(core.THRESHOLDS, [0, 1, 3, 6, 10, 15]);
+  assert.equal(s[5].nextAt, 6);
+});
+
+test('volumePreserve: 재계산 오차 5% 초과면 W = V ÷ (S × r) 로 보정(v2.8 자가검증)', () => {
+  const v = core.volumePreserve([[60, 12], [90, 3], [80, 7], [80, 5], [70, 6], [70, 6]].map(([kg, reps]) => ({ kg, reps })));
+  assert.equal(v.volume, 2790); assert.equal(v.sets, 6); assert.equal(v.reps, 7);
+  assert.equal(v.avgKg, 66.4);
+  assert.ok(Math.abs(v.errPct) <= 5);
+});
+
+test('learnAliases: 괄호만 다른 이름, 남은 짝(같은 부위)만 배우고 없는 종목은 잇지 않는다', () => {
+  const goals = ['리버스 펩덱 플라이', '리버스 펩덱 플라이(머신)', 'ISO Lateral Low Row', '랫풀다운', '턱걸이', '딥스'];
+  const recs = [
+    { date: '2026-11-01', mains: [{ name: '리버스 펩덱 플라이' }, { name: 'ISO Lateral Low Row' }], sets: { '리버스 펩덱 플라이(머신)': [[20, 10]], '아이소 레터럴 로우(머신)': [[30, 10]] } },
+    { date: '2026-11-02', mains: [{ name: '랫풀다운' }, { name: '턱걸이' }], sets: { '랫풀다운': [[40, 10]], '딥스': [[0, 10]] } },
+  ];
+  const a = core.learnAliases(recs, goals);
+  assert.equal(a['리버스 펩덱 플라이(머신)'], '리버스 펩덱 플라이');
+  assert.equal(a['아이소 레터럴 로우(머신)'], 'ISO Lateral Low Row');
+  assert.equal(a['딥스'], undefined);
+  assert.equal(a['랫풀다운'], undefined);
+});
+
+// ============ 13. 이름, 표기 점검 ============
+function listFiles(dir, out) {
+  for (const n of fs.readdirSync(dir)) {
+    const f = path.join(dir, n);
+    const st = fs.statSync(f);
+    if (st.isDirectory()) { if (['node_modules', 'dist', 'tmp', '.git', 'secrets', 'fixtures'].includes(n)) continue; listFiles(f, out); }
+    else out.push(f);
+  }
+  return out;
+}
+const repoFiles = () => listFiles(root, []).filter((f) => !/DEV_BRIEF/.test(path.basename(f)) && (/\.(js|html|css|md|json)$/.test(f) || path.basename(f) === '.gitignore'));
+test('공개 파일에 금지 글자 없음(가운뎃점, 엠대시, 금지 낱말, 일본어)', () => {
+  const kan = String.fromCharCode(0xce78);
+  const bad = [];
+  for (const f of repoFiles()) {
+    const s = fs.readFileSync(f, 'utf8');
+    const rel = path.relative(root, f);
+    if (s.includes('\u00b7')) bad.push(rel + ': 가운뎃점');
+    if (s.includes('\u2014')) bad.push(rel + ': 엠대시');
+    if (s.includes(kan)) bad.push(rel + ': 금지 낱말');
+    if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(s)) bad.push(rel + ': 일본어 글자');
+  }
+  eq(bad, []);
+});
+test('공개 파일에 실제 DB ID 와 토큰 없음', () => {
+  const pre = [['37b1', '085c'], ['c3aa', '4395'], ['5e7b', '88b5']].map((a) => a.join(''));
+  const re = new RegExp('(' + pre.join('|') + ')', 'i');
+  const tok = /(secret_[A-Za-z0-9]{20,}|ntn_[A-Za-z0-9]{20,}|Bearer [A-Za-z0-9_-]{30,})/;
+  const hex32 = /\b[0-9a-f]{32}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+  const bad = [];
+  for (const f of repoFiles()) {
+    const s = fs.readFileSync(f, 'utf8');
+    const rel = path.relative(root, f);
+    if (re.test(s)) bad.push(rel + ': 실제 DB ID 앞자리');
+    if (tok.test(s)) bad.push(rel + ': 토큰 모양');
+    for (const m of s.match(hex32) || []) if (!/^0{20}/.test(m)) bad.push(rel + ': ID 모양 ' + m.slice(0, 6));
+  }
+  eq(bad, []);
+});
+test('글자 크기는 정한 단계만 쓴다(디자인 규칙)', () => {
+  const css = fs.readFileSync(path.join(root, 'www', 'css', 'app.css'), 'utf8');
+  const ok = new Set([12, 13, 15, 16, 17, 20, 28]);
+  const bad = [...css.matchAll(/font-size:\s*([\d.]+)px/g)].map((m) => +m[1]).filter((n) => !ok.has(n));
+  eq(bad, []);
+  assert.ok(!/transition:\s*all/.test(css));
+});
+
+// ============ 14. Worker (가짜 노션) ============
+const map = JSON.parse(fs.readFileSync(path.join(root, 'server', 'notion_map.example.json'), 'utf8'));
+const WP = map.props.workouts, GP = map.props.goals, DP = map.props.daily;
+const text = (s) => ({ title: [{ type: 'text', text: { content: s } }] });
+let worker = null;
+function newEnv(extra) { return { APP_KEY: 'test-key-1', NOTION_TOKEN: 'test-token-1', NOTION_MAP: JSON.stringify(map), RETRY_MS: 1, ...(extra || {}) }; }
+async function loadWorker() {
+  if (worker) return worker;
+  globalThis.WM_CORE = core;
+  worker = (await import(pathToFileURL(path.join(root, 'server', 'worker.js')).href)).default;
+  return worker;
+}
+async function call(w, env, p, o) {
+  o = o || {};
+  const headers = { ...(o.key === false ? {} : { 'x-app-key': o.key || env.APP_KEY }), ...(o.body ? { 'Content-Type': 'application/json' } : {}) };
+  const res = await w.fetch(new Request('https://wm.test' + p, { method: o.method || 'GET', headers, body: o.body ? JSON.stringify(o.body) : undefined }), env);
+  let json = null; try { json = await res.clone().json(); } catch (e) { /* 화면 파일 */ }
+  return { status: res.status, json, res };
+}
+function seedFake() {
+  const fake = createFakeNotion(map.dbs);
+  for (const g of ['스쿼트', '벤치프레스', '랫풀다운(머신)', '풋살', '케이블 크런치']) fake.addPage(map.dbs.goals, { [GP.title]: text(g) });
+  fake.addPage(map.dbs.daily, { [DP.date]: { date: { start: '2026-12-15' } } });
+  globalThis.fetch = fake.fetch;
+  return fake;
+}
+const realFetch = globalThis.fetch;
+const sampleRec = (over) => {
+  const w = { date: '2026-12-15', time: '19:02', title: 't', note: '', hevyUrl: 'https://hevy.com/workout/abc', exercises: [
+    mkEx('스쿼트', [set(60, 5), set(100, 5), set(100, 5)]), mkEx('벤치 프레스 (바벨)', [set(60, 5), set(60, 5)]), mkEx('케이블 크런치', [set(10, 15), set(10, 15)]),
+  ], cardio: null, futsal: false };
+  return { ...core.toDayRecord(w, { goalNames: ['스쿼트', '벤치프레스', '랫풀다운(머신)', '풋살', '케이블 크런치'] }), ...(over || {}) };
+};
+
+test('Worker: 앱 키 없거나 틀리면 401, 설정이 없으면 500', async () => {
+  const w = await loadWorker(); const env = newEnv();
+  assert.equal((await call(w, env, '/api/health', { key: false })).status, 401);
+  assert.equal((await call(w, env, '/api/health', { key: 'wrong' })).status, 401);
+  assert.equal((await call(w, env, '/api/goals', { key: 'test-key-1x' })).status, 401);
+  assert.equal((await call(w, newEnv({ APP_KEY: '' }), '/api/health', { key: '' })).status, 500);
+  const pre = await w.fetch(new Request('https://wm.test/api/save', { method: 'OPTIONS' }), env);
+  assert.equal(pre.status, 204);
+});
+test('Worker: health, goals, 길 없음', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    eq((await call(w, env, '/api/health')).json, { ok: true, notion: true });
+    eq((await call(w, env, '/api/goals')).json.goals, ['스쿼트', '벤치프레스', '랫풀다운(머신)', '풋살', '케이블 크런치']);
+    assert.equal((await call(w, env, '/api/nothing')).status, 404);
+    assert.ok(fake.calls.every((c) => c.headers.Authorization === 'Bearer test-token-1' && c.headers['Notion-Version']));
+    globalThis.fetch = async () => new Response('{}', { status: 500 });
+    eq((await call(w, env, '/api/health')).json, { ok: true, notion: false });
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: commit 새 날짜는 POST, 속성 이름표대로', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    const rec = sampleRec();
+    const pv = await call(w, env, '/api/save', { method: 'POST', body: { mode: 'preview', record: rec } });
+    eq(pv.json, { ok: true, exists: false, pageUrl: '', diffs: [] });
+    const r = await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: rec } });
+    assert.equal(r.status, 200); assert.equal(r.json.created, true); eq(r.json.newGoals, []);
+    const post = fake.calls.filter((c) => c.method === 'POST' && c.path === '/pages' && c.body.parent.database_id === map.dbs.workouts);
+    assert.equal(post.length, 1);
+    const p = post[0].body.properties;
+    assert.equal(p[WP.title].title[0].text.content, 'WO 2026-12-15');
+    assert.equal(p[WP.date].date.start, '2026-12-15T19:02:00+09:00');
+    eq(p[WP.status], { status: { name: 'Done' } });
+    assert.equal(p[WP.main[0].name].select.name, '스쿼트');
+    assert.equal(p[WP.main[0].kg].number, rec.mains[0].kg); assert.equal(p[WP.main[0].sets].number, 3); assert.equal(p[WP.main[0].reps].number, 5);
+    assert.equal(p[WP.main[1].name].select.name, rec.mains[1].name);
+    assert.ok(!(WP.main[4].name in p)); // 없는 메인은 만들 때 넣지 않는다
+    eq(p[WP.parts].multi_select.map((x) => x.name), rec.parts);
+    eq(p[WP.types].multi_select.map((x) => x.name), ['근력']);
+    assert.equal(p[WP.abs].number, 30);
+    assert.equal(p[WP.detail].rich_text.map((x) => x.text.content).join(''), rec.detail);
+    assert.equal(p[WP.goals].relation.length, rec.mains.filter((m) => ['스쿼트', '벤치프레스', '케이블 크런치'].includes(m.name)).length);
+    assert.equal(p[WP.daily].relation.length, 1); // 그날 Daily Task 행
+    assert.ok(!(WP.cardioMin in p));
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 있는 날은 PATCH, 쓰지 않는 메인은 비운다', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    const rec = sampleRec();
+    assert.equal(rec.mains.length, 3); // 스쿼트, 벤치프레스, 케이블 크런치(복근도 메인)
+    await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: rec } });
+    const rec2 = { ...rec, mains: rec.mains.slice(0, 1) };
+    const r = await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: rec2 } });
+    assert.equal(r.json.created, false);
+    const patch = fake.calls.filter((c) => c.method === 'PATCH');
+    assert.equal(patch.length, 1);
+    const p = patch[0].body.properties;
+    eq(p[WP.main[1].name], { select: null }); eq(p[WP.main[1].kg], { number: null }); eq(p[WP.main[4].name], { select: null });
+    assert.equal(p[WP.main[0].name].select.name, '스쿼트');
+    assert.equal(fake.calls.filter((c) => c.method === 'POST' && c.path === '/pages' && c.body.parent.database_id === map.dbs.workouts).length, 1); // 두 번째는 새 행이 아니다
+    const rows = [...fake.pages.values()].filter((x) => x.parent.database_id === map.dbs.workouts);
+    assert.equal(rows.length, 1);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 세부 기록이 2,000자를 넘으면 조각으로', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    const rec = sampleRec({ detail: '가'.repeat(4500) });
+    await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: rec } });
+    const body = fake.calls.find((c) => c.method === 'POST' && c.body.parent && c.body.parent.database_id === map.dbs.workouts).body;
+    const parts = body.properties[WP.detail].rich_text;
+    eq(parts.map((x) => x.text.content.length), [2000, 2000, 500]);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 없는 운동 목표는 새로 만들고 잇는다(목표 중량 규칙)', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    const rec = sampleRec({ mains: [
+      { name: '체스트 프레스(머신)', kg: 40, sets: 4, reps: 10 }, { name: '불가리안 스플릿 스쿼트', kg: 20, sets: 3, reps: 8 }, { name: '턱걸이', kg: null, sets: 3, reps: 9 }, { name: '풋살', kg: null, sets: null, reps: null }, { name: '스쿼트', kg: 80, sets: 3, reps: 5 },
+    ] });
+    const r = await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: rec } });
+    eq(r.json.newGoals, ['체스트 프레스(머신)', '불가리안 스플릿 스쿼트', '턱걸이']);
+    const goalPosts = fake.calls.filter((c) => c.method === 'POST' && c.path === '/pages' && c.body.parent.database_id === map.dbs.goals).map((c) => c.body.properties);
+    assert.equal(goalPosts.length, 3);
+    const [a, b, c] = goalPosts;
+    assert.equal(a[GP.title].title[0].text.content, '체스트 프레스(머신)'); assert.equal(a[GP.weight].number, 42.5); assert.equal(a[GP.sets].number, 4); assert.equal(a[GP.reps].number, 10);
+    assert.equal(b[GP.weight].number, 25); // 하체 복합 +5
+    assert.ok(!(GP.weight in c)); assert.equal(c[GP.reps].number, 11); // 맨몸은 무게 없이 횟수 +2
+    eq(a[GP.unit], { select: { name: 'volume' } }); eq(a[GP.session], { select: { name: 'Unassigned' } });
+    const today = core.todayKST();
+    assert.equal(a[GP.date].date.start, today); assert.equal(a[GP.memo].rich_text[0].text.content, '운동멱살 자동 등록 ' + today);
+    const row = [...fake.pages.values()].find((x) => x.parent.database_id === map.dbs.workouts);
+    assert.equal(row.properties[WP.goals].relation.length, 5); // 새 3개 + 풋살 + 스쿼트
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: preview 차이 표, 고친 뒤에는 차이 없음', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    const rec = sampleRec();
+    await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: rec } });
+    const same = await call(w, env, '/api/save', { method: 'POST', body: { mode: 'preview', record: rec } });
+    assert.equal(same.json.exists, true); eq(same.json.diffs, []); assert.ok(same.json.pageUrl.startsWith('https://'));
+    const changed = { ...rec, detail: rec.detail.replace('100kg×5 / 100kg×5', '100kg×5 / 105kg×5'), mains: rec.mains.map((m, i) => (i === 0 ? { ...m, kg: 80 } : m)), parts: ['하체'] };
+    const d = (await call(w, env, '/api/save', { method: 'POST', body: { mode: 'preview', record: changed } })).json.diffs;
+    const fields = d.map((x) => x.field);
+    assert.ok(fields.includes('메인 1 무게'), fields.join('|'));
+    assert.ok(fields.includes('부위'));
+    const sd = d.find((x) => x.field.startsWith('세트: 스쿼트'));
+    assert.ok(sd && sd.notion.includes('100kg×5') && sd.app.includes('105kg×5'));
+    assert.ok(d.every((x) => 'notion' in x && 'app' in x));
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: records 는 세부 기록을 세트로 풀어 준다, 날짜 범위', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: sampleRec() } });
+    await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: sampleRec({ date: '2026-12-10', time: '07:00' }) } });
+    const all = (await call(w, env, '/api/records?from=2026-01-01')).json.records;
+    eq(all.map((r) => r.date), ['2026-12-10', '2026-12-15']);
+    const r = all[1];
+    assert.equal(r.time, '19:02');
+    eq(r.sets['스쿼트'], [[60, 5], [100, 5], [100, 5]]);
+    assert.equal(r.mains[0].name, '스쿼트'); eq(r.types, ['근력']); assert.equal(r.abs, 30);
+    eq((await call(w, env, '/api/records?from=2026-12-11&to=2026-12-15')).json.records.map((x) => x.date), ['2026-12-15']);
+    assert.equal((await call(w, env, '/api/records?from=bad')).status, 400);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 하루 경계는 한국 시각 00:00', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    await call(w, env, '/api/save', { method: 'POST', body: { mode: 'commit', record: sampleRec({ date: '2026-12-15', time: '00:00' }) } });
+    assert.equal((await call(w, env, '/api/save', { method: 'POST', body: { mode: 'preview', record: sampleRec({ date: '2026-12-15', time: '23:59' }) } })).json.exists, true);
+    assert.equal((await call(w, env, '/api/save', { method: 'POST', body: { mode: 'preview', record: sampleRec({ date: '2026-12-14', time: '23:59' }) } })).json.exists, false);
+    const q = fake.calls.find((c) => c.path.endsWith('/query') && c.body.filter && c.body.filter.and && c.body.filter.and[0].date.on_or_after.startsWith('2026-12-14'));
+    assert.equal(q.body.filter.and[0].date.on_or_after, '2026-12-14T00:00:00+09:00');
+    assert.equal(q.body.filter.and[1].date.before, '2026-12-15T00:00:00+09:00');
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 노션 429 는 1초 쉬고 2번까지 다시', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
+  try {
+    fake.state.rateLimit = 2;
+    assert.equal((await call(w, env, '/api/goals')).status, 200);
+    fake.state.rateLimit = 3;
+    assert.equal((await call(w, env, '/api/goals')).status, 502);
+    fake.state.rateLimit = 0; fake.state.failAll = 1;
+    const r = await call(w, env, '/api/goals');
+    assert.equal(r.status, 502); assert.ok(!JSON.stringify(r.json).includes('test-token'));
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 잘못된 save 요청', async () => {
+  const w = await loadWorker(); const env = newEnv(); seedFake();
+  try {
+    const s = (body) => call(w, env, '/api/save', { method: 'POST', body }).then((r) => r.status);
+    assert.equal(await s({ mode: 'x', record: sampleRec() }), 400);
+    assert.equal(await s({ mode: 'commit' }), 400);
+    assert.equal(await s({ mode: 'commit', record: sampleRec({ date: '12/15' }) }), 400);
+    assert.equal(await s({ mode: 'commit', record: sampleRec({ mains: new Array(6).fill({ name: 'a' }) }) }), 400);
+    assert.equal((await call(w, newEnv({ NOTION_MAP: '{}' }), '/api/goals')).status, 500);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+// ============ 15. build 와 dist/worker.js ============
+test('build: dist/worker.js 를 만들고 GET / 이 index.html 을 준다', async () => {
+  const r = build(root);
+  assert.ok(fs.existsSync(r.file)); assert.ok(r.assets.includes('/index.html') && r.assets.includes('/js/core.js') && r.assets.includes('/js/app.js') && r.assets.includes('/css/app.css'));
+  const mod = (await import(pathToFileURL(r.file).href + '?t=' + Date.now())).default;
+  const env = newEnv();
+  const home = await mod.fetch(new Request('https://wm.test/'), env);
+  assert.equal(home.status, 200);
+  assert.match(home.headers.get('content-type'), /text\/html/); assert.equal(home.headers.get('cache-control'), 'no-store');
+  const html = await home.text();
+  assert.equal(html, fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8'));
+  const js = await mod.fetch(new Request('https://wm.test/js/core.js'), env);
+  assert.match(js.headers.get('content-type'), /javascript/);
+  assert.equal(await js.text(), fs.readFileSync(path.join(root, 'www', 'js', 'core.js'), 'utf8'));
+  assert.match((await mod.fetch(new Request('https://wm.test/css/app.css'), env)).headers.get('content-type'), /text\/css/);
+  assert.equal((await mod.fetch(new Request('https://wm.test/nope.js'), env)).status, 404);
+  assert.equal((await mod.fetch(new Request('https://wm.test/api/health'), env)).status, 401);
+  // dist 안의 core 로 세부 기록을 푼다
+  const fake = seedFake();
+  try {
+    await mod.fetch(new Request('https://wm.test/api/save', { method: 'POST', headers: { 'x-app-key': 'test-key-1', 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'commit', record: sampleRec() }) }), env);
+    const rec = await (await mod.fetch(new Request('https://wm.test/api/records?from=2026-12-01', { headers: { 'x-app-key': 'test-key-1' } }), env)).json();
+    eq(rec.records[0].sets['스쿼트'], [[60, 5], [100, 5], [100, 5]]);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('build: dist/worker.js 에 실제 DB ID, 토큰이 없다', () => {
+  const s = fs.readFileSync(path.join(root, 'dist', 'worker.js'), 'utf8');
+  assert.ok(!/secret_[A-Za-z0-9]{20,}|ntn_[A-Za-z0-9]{20,}/.test(s));
+  const re = new RegExp([['37b1', '085c'], ['c3aa', '4395'], ['5e7b', '88b5']].map((a) => a.join('')).join('|'), 'i');
+  assert.ok(!re.test(s));
+});
+
+// ============ 16. 비공개 시험 (실제 자료) ============
+const priv = (name, fn) => test('비공개: ' + name, fn, { skip: !hasPrivate });
+let rowsCache = null;
+const priv_load = () => {
+  if (rowsCache) return rowsCache;
+  rowsCache = {
+    rows: JSON.parse(fs.readFileSync(path.join(PRIVATE, 'notion_rows.json'), 'utf8')),
+    expected: JSON.parse(fs.readFileSync(path.join(PRIVATE, 'expected.json'), 'utf8')),
+    goals: JSON.parse(fs.readFileSync(path.join(PRIVATE, 'goals.json'), 'utf8')),
+  };
+  return rowsCache;
+};
+const privInfo = { weeks: '', scores: '' };
+// 비공개 행의 속성 이름은 비공개 이름표(secrets/notion_map.json)에서 읽는다. 공개 파일에 실제 속성 이름을 적지 않는다
+const privKeys = (() => {
+  try { const m = JSON.parse(fs.readFileSync(path.join(root, 'secrets', 'notion_map.json'), 'utf8')).props.workouts; return { date: m.date, detail: m.detail }; }
+  catch (e) { return { date: 'date', detail: 'detail' }; }
+})();
+priv('세부 기록 81행이 expected.parsed 와 같다', () => {
+  const { rows, expected } = priv_load();
+  assert.equal(rows.length, 81); assert.equal(expected.parsed.length, 81);
+  const bad = [];
+  rows.forEach((r, i) => {
+    const got = core.parseDetail(r[privKeys.detail] || '');
+    if (JSON.stringify(got) !== JSON.stringify(expected.parsed[i].sets) || core.kstDate(r[privKeys.date]) !== expected.parsed[i].date) bad.push(expected.parsed[i].date);
+  });
+  eq(bad, []);
+});
+const privWorkouts = () => priv_load().rows.map((r) => ({ date: core.kstDate(r[privKeys.date]), exercises: Object.entries(core.parseDetail(r[privKeys.detail] || '')).map(([name, sets]) => ({ name, sets })) }));
+priv('주별 weekGauge 가 expected.weeks 와 같다(모든 부위)', () => {
+  const { expected } = priv_load();
+  const ws = privWorkouts();
+  let ok = 0; const bad = [];
+  for (const w of expected.weeks) {
+    const g = core.weekGauge(ws, w.monday);
+    const keys = new Set([...Object.keys(g), ...Object.keys(w.gauge)]);
+    let same = true;
+    for (const k of keys) if ((g[k] || 0) !== (w.gauge[k] || 0)) { same = false; bad.push(w.monday + ' ' + k + ' ' + (g[k] || 0) + ' != ' + (w.gauge[k] || 0)); }
+    if (same) ok++;
+  }
+  privInfo.weeks = ok + '/' + expected.weeks.length;
+  eq(bad, []);
+});
+priv('9/28~12/7 11주 점수 1,0,0,1,2,4,6,5,4,3,5', () => {
+  const { expected } = priv_load();
+  const mondays = expected.weeks.slice(0, 11).map((w) => w.monday);
+  assert.equal(mondays[0], '2026-09-28'); assert.equal(mondays[10], '2026-12-07');
+  const sc = core.weekScores(core.buildWeeks(privWorkouts(), mondays)).map((x) => x.score);
+  privInfo.scores = sc.join(',');
+  eq(sc, [1, 0, 0, 1, 2, 4, 6, 5, 4, 3, 5]);
+  eq(sc, expected.scores_0928_1207);
+});
+priv('goals.json 으로 canonicalName 실제 예', () => {
+  const { goals } = priv_load();
+  const names = goals.map((g) => g['운동명']);
+  const c = (n) => core.canonicalName(n, names, {});
+  const expectIf = (hevy, want) => { if (names.includes(want)) assert.equal(c(hevy), want, hevy); };
+  expectIf('랫풀다운 (머신)', '랫풀다운(머신)');
+  expectIf('벤치 프레스 (바벨)', '벤치프레스');
+  expectIf('인클라인 벤치 프레스 (스미스 머신)', '인클라인벤치프레스');
+  expectIf('스쿼트 (바벨)', '스쿼트');
+  expectIf('벤치 프레스 (덤벨)', '벤치프레스(덤벨)');
+  expectIf('루마니안 데드리프트 (바벨)', '루마니안 데드리프트');
+  expectIf('레그 프레스 (머신)', '레그 프레스');
+  assert.equal(c('존재하지 않는 운동 (바벨)'), null);
+  assert.ok(names.includes(c('랫풀다운 (머신)')));
+});
+priv('notion_rows 의 메인 운동 이름이 goals 와 글자 그대로 맞는 비율', () => {
+  const { rows, goals } = priv_load();
+  const names = new Set(goals.map((g) => g['운동명']));
+  let n = 0, hit = 0;
+  for (const r of rows) for (let i = 1; i <= 5; i++) { const m = r['메인 운동 ' + i]; if (m) { n++; if (names.has(m)) hit++; } }
+  assert.ok(n > 50); assert.ok(hit / n > 0.8, hit + '/' + n);
+});
+
+// ============ 실행 ============
+(async () => {
+  let pass = 0, fail = 0, skip = 0;
+  const failures = [];
+  for (const t of queue) {
+    if (t.skip) { skip++; console.log('  건너뜀  ' + t.name + ' (tests/fixtures/private 없음)'); continue; }
+    try { await t.fn(); pass++; console.log('  통과  ' + t.name); }
+    catch (e) { fail++; failures.push({ name: t.name, e }); console.log('  실패  ' + t.name + '\n        ' + String(e && e.message || e).split('\n').slice(0, 6).join('\n        ')); }
+  }
+  globalThis.fetch = realFetch;
+  if (hasPrivate) console.log('\n비공개 결과: 주별 게이지 일치 ' + (privInfo.weeks || '?') + ', 11주 점수 ' + (privInfo.scores || '?'));
+  console.log('\n요약: 통과 ' + pass + ', 실패 ' + fail + ', 건너뜀 ' + skip + (hasPrivate ? ' (비공개 시험 포함)' : ' (비공개 시험은 건너뜀)'));
+  process.exit(fail ? 1 : 0);
+})();
