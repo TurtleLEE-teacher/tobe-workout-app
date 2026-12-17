@@ -748,6 +748,62 @@ priv('notion_rows 의 메인 운동 이름이 goals 와 글자 그대로 맞는 
   assert.ok(n > 50); assert.ok(hit / n > 0.8, hit + '/' + n);
 });
 
+// ============ 옛 세부 기록, 메인 숫자, 같은 날 합치기 (2026-12-17) ============
+test('parseLegacyDetail: 옛 모양 여러 가지', () => {
+  const L = core.parseLegacyDetail;
+  eq(L('[벤치프레스] 60×10, 60×9\n[인클라인(스미스)] 70×3, 60×10'), { '벤치프레스': [[60, 10], [60, 9]], '인클라인(스미스)': [[70, 3], [60, 10]] });
+  eq(L('벤치프레스 50kg: 10/10/6 (3세트)\n유산소(러닝) 6분40초, 1km'), { '벤치프레스': [[50, 10], [50, 10], [50, 6]] });
+  eq(L('벤치프레스 70kg 7/6/3, 65kg 3/4(보조 세트). 인클라인 체스트 25kg 10/5, 22.5kg 6(보조 세트). 컨디션 좋음'), { '벤치프레스': [[70, 7], [70, 6], [70, 3], [65, 3], [65, 4]], '인클라인 체스트': [[25, 10], [25, 5], [22.5, 6]] });
+  eq(L('러닝 1km 5분 45초 / 벤치프레스 70kg×3세트 (5,5,4)'), { '벤치프레스': [[70, 5], [70, 5], [70, 4]] });
+  eq(L('Pull Up: 13/6/4회 (0kg) | Lat Pulldown(Cable): 10/6/7회 (50kg), 세트간 휴식 약 1분'), { 'Pull Up': [[0, 13], [0, 6], [0, 4]], 'Lat Pulldown(Cable)': [[50, 10], [50, 6], [50, 7]] });
+  eq(L('턱걸이(메인1): 13회, 5회, 4회 (3세트, 평균 7회)\n딥스: 11회, 8회 (2세트)'), { '턱걸이': [[0, 13], [0, 5], [0, 4]], '딥스': [[0, 11], [0, 8]] });
+  eq(L('[메인1 스쿌트\u00b7하체] 60×8 / 60×7 → 총Vol 900 (2세트\u00b715회 → 2세트×8회)'), { '스쿌트': [[60, 8], [60, 7]] });
+  eq(L('[벤치프레스(바벨)] 워밍업 빈봉×15 → 60×5, 80×4 (2세트, 볼륨 620)'), { '벤치프레스(바벨)': [[60, 5], [80, 4]] });
+  eq(L('[스쿌트(바벨) 2세트] 60×3 / 90×5 (총볼륨 630kg, 평균 75kg×4회). [유산소] 1km. 출처: hevy.com/workout/x'), { '스쿌트(바벨)': [[60, 3], [90, 5]] });
+  eq(L('[벤치 프레스(바벨)]\n- 70kg×5 / 70kg×4\n\n- 원본 링크: https://hevy.com/workout/x'), { '벤치 프레스(바벨)': [[70, 5], [70, 4]] });
+  eq(L('75×5, 70×4', '벤치프레스'), { '벤치프레스': [[75, 5], [70, 4]] });
+});
+test('parseLegacyDetail: 풋살, 걸음, 날짜 줄은 세트로 읽지 않는다', () => {
+  const L = core.parseLegacyDetail;
+  eq(L('• 풋살 5,500보\n• 거리 약 4.0km (보폭 0.72m 기준 추정)\n• 발가락 다침(12/12 진단) 이후 운동 중단'), {});
+  eq(L('• 걸음수 합계: 11월 18일 10,115보 + 19일 1,269보\n• 거리 약 8.2km: 11,384보 × 보폭 0.72m'), {});
+  eq(L('천국의 계단 3분 25초 100m'), {});
+  eq(L('워밍업 빈봉 12번'), {});
+});
+test('parseDetailAll: 지금 모양 먼저, 없으면 옛 모양, 그다음 메인 숫자', () => {
+  const A = core.parseDetailAll;
+  assert.equal(A('• 레그컴: 13.6kg × 15 / 13 / 11회', []).from, 'detail');
+  assert.equal(A('[벤치프레스] 60×10, 60×9', []).from, 'legacy');
+  const m = A('', [{ name: '스쿌트', kg: 80, sets: 3, reps: 4.6 }, { name: '풋살', kg: null, sets: null, reps: null }, { name: '턱걸이', kg: 1, sets: 2, reps: 6 }]);
+  assert.equal(m.from, 'mains');
+  eq(m.sets, { '스쿌트': [[80, 5], [80, 5], [80, 5]], '턱걸이': [[0, 6], [0, 6]] });
+  eq(A('풋살 7km', [{ name: '풋살' }]), { sets: {}, from: '' });
+});
+test('mergeDayRecords: 같은 날 헬스장 + 풋살, 완료 + 휴식을 하나로', () => {
+  const r = core.mergeDayRecords([
+    { date: '2026-06-03', status: '완료', sets: { '턱걸이': [[0, 12]] }, parts: ['등'], types: ['근력'], cardio: { min: null, km: null }, detail: 'a', from: 'legacy', pageUrl: 'p1' },
+    { date: '2026-06-03', status: '완료', sets: {}, parts: [], types: ['풋살'], cardio: { min: 87, km: 7.5 }, detail: 'b', from: '', pageUrl: 'p2' },
+    { date: '2026-06-01', status: '휴식', sets: {}, parts: [], types: [], cardio: {}, detail: '', from: '', pageUrl: 'p3' },
+    { date: '2026-06-01', status: '완료', sets: { '스쿌트': [[60, 8]] }, parts: ['하체'], types: ['근력'], cardio: {}, detail: 'c', from: 'detail', pageUrl: 'p4' },
+  ]);
+  assert.equal(r.length, 2);
+  assert.equal(r[0].date, '2026-06-01'); assert.equal(r[0].status, '완료'); assert.equal(r[0].pageUrl, 'p4'); eq(r[0].sets, { '스쿌트': [[60, 8]] });
+  eq(r[1].types, ['근력', '풋살']); assert.equal(r[1].cardio.km, 7.5); eq(r[1].sets, { '턱걸이': [[0, 12]] }); assert.equal(r[1].rows, 2);
+});
+test('build: 캐릭터 그림(webp)을 바이트 그대로 보낸다', async () => {
+  const r = build(root);
+  for (let i = 1; i <= 6; i++) assert.ok(r.assets.includes('/img/char/W' + i + '.webp'), 'W' + i);
+  const src = fs.readFileSync(r.file, 'utf8');
+  const tmp = path.join(root, 'dist', 'worker_test_img.mjs');
+  fs.writeFileSync(tmp, src);
+  const mod = (await import(pathToFileURL(tmp).href + '?t=' + Date.now())).default;
+  const res = await mod.fetch(new Request('https://wm.test/img/char/W3.webp'), {});
+  assert.equal(res.status, 200); assert.equal(res.headers.get('content-type'), 'image/webp');
+  const got = Buffer.from(await res.arrayBuffer());
+  assert.ok(got.equals(fs.readFileSync(path.join(root, 'www', 'img', 'char', 'W3.webp'))));
+  fs.unlinkSync(tmp);
+});
+
 // ============ 실행 ============
 (async () => {
   let pass = 0, fail = 0, skip = 0;
