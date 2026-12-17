@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png' };
+const BINARY = new Set(['.webp', '.png']); // 그림은 base64 로 넣고 Worker 가 풀어서 보낸다
 
 function walk(dir, base, out) {
   for (const name of fs.readdirSync(dir).sort()) {
@@ -14,7 +15,8 @@ function walk(dir, base, out) {
       const rel = '/' + path.relative(base, full).split(path.sep).join('/');
       const type = TYPES[path.extname(name).toLowerCase()];
       if (!type) throw new Error('모르는 파일 종류: ' + rel);
-      out[rel] = { type, body: fs.readFileSync(full, 'utf8') };
+      if (BINARY.has(path.extname(name).toLowerCase())) out[rel] = { type, b64: fs.readFileSync(full).toString('base64') };
+      else out[rel] = { type, body: fs.readFileSync(full, 'utf8') };
     }
   }
   return out;
