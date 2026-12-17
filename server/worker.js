@@ -93,10 +93,14 @@ function rowToRecord(map, page) {
     if (!name) continue;
     mains.push({ name: Array.isArray(name) ? name[0] : name, kg: numOrNull(readProp(pr[m.kg])), sets: numOrNull(readProp(pr[m.sets])), reps: numOrNull(readProp(pr[m.reps])) });
   }
+  // 세트: 지금 모양 → 옛 모양 → 메인 숫자 순서로 읽는다(core.parseDetailAll). from 으로 어디서 읽었는지 남긴다
+  const pa = core.parseDetailAll(detail, mains);
+  const st = w.status ? readProp(pr[w.status]) : '';
   return {
     id: page.id, pageUrl: page.url || '',
     date: kp ? kp.date : '', time: kp && start && start.length > 10 ? kp.time : '',
-    detail, sets: core.parseDetail(detail), mains,
+    status: Array.isArray(st) ? st[0] || '' : st || '',
+    detail, sets: pa.sets, from: pa.from, mains,
     parts: asList(readProp(pr[w.parts])), types: asList(readProp(pr[w.types])),
     abs: numOrNull(readProp(pr[w.abs])),
     cardio: { min: numOrNull(readProp(pr[w.cardioMin])), km: numOrNull(readProp(pr[w.cardioKm])) },
@@ -113,7 +117,11 @@ function dayFilter(map, from, to) {
 }
 async function findDayRow(env, map, date) {
   const rows = await queryAll(env, map.dbs.workouts, dayFilter(map, date, date));
-  return rows.length ? rows[0] : null;
+  if (rows.length < 2) return rows.length ? rows[0] : null;
+  // 같은 날 행이 둘 이상이면(완료 + 휴식 등) 완료이고 세부 기록이 있는 행을 고친다. 휴식 행을 덮어쓰지 않는다
+  const done = valueOf(map, 'done', '완료');
+  const score = (p) => { const r = rowToRecord(map, p); return (r.status === done ? 2 : 0) + (String(r.detail || '').trim() ? 1 : 0); };
+  return rows.slice().sort((a, b) => score(b) - score(a))[0];
 }
 async function findDaily(env, map, date) {
   const r = await notion(env, 'POST', '/databases/' + map.dbs.daily + '/query', { filter: { property: map.props.daily.date, date: { equals: date } }, page_size: 1 });
@@ -303,8 +311,9 @@ async function handleApi(request, env, url) {
       const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
       if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to))) throw new HttpError(400, 'from, to 는 YYYY-MM-DD');
       const rows = await queryAll(env, map.dbs.workouts, dayFilter(map, from, to));
-      const records = rows.map((p) => rowToRecord(map, p)).filter((r) => r.date).map((r) => ({ date: r.date, time: r.time, detail: r.detail, sets: r.sets, mains: r.mains, parts: r.parts, types: r.types, abs: r.abs, cardio: r.cardio, pageUrl: r.pageUrl }));
-      records.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      // 같은 날 행이 둘 이상이면 하나로 합친다(헬스장 + 풋살, 완료 + 휴식). 폰은 하루 1개만 두기 때문이다
+      const recs = rows.map((p) => rowToRecord(map, p)).filter((r) => r.date).map((r) => ({ date: r.date, time: r.time, status: r.status, detail: r.detail, sets: r.sets, from: r.from, mains: r.mains, parts: r.parts, types: r.types, abs: r.abs, cardio: r.cardio, pageUrl: r.pageUrl }));
+      const records = core.mergeDayRecords(recs);
       return json({ ok: true, records });
     }
     if (path === '/api/save' && request.method === 'POST') {
@@ -325,6 +334,11 @@ function serveStatic(url) {
   if (p === '/') p = '/index.html';
   const a = ASSETS[p];
   if (!a) return new Response('없는 파일', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (a.b64) {
+    const bin = atob(a.b64), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    return new Response(buf, { status: 200, headers: { 'Content-Type': a.type, 'Cache-Control': 'public, max-age=604800' } });
+  }
   return new Response(a.body, { status: 200, headers: { 'Content-Type': a.type, 'Cache-Control': 'no-store' } });
 }
 
