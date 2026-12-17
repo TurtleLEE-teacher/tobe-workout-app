@@ -116,4 +116,80 @@ textarea.inp.short { min-height: 72px; }
 #sheet .panel .card { margin-left: 16px; margin-right: 16px; }
 .toast { position: fixed; left: 50%; top: calc(var(--safe-t) + 12px); transform: translateX(-50%); z-index: 60; max-width: 440px; width: calc(100% - 32px); padding: 12px 16px; border-radius: var(--r2); background: var(--ink); color: #fff; font-size: 15px; text-align: center; }
 .empty { padding: 20px; text-align: center; color: var(--ink3); font-size: 15px; }
+
+/* 날짜 줄 (식단멱살 홈과 같은 틀) */
+.week { display: flex; justify-content: space-between; padding: 0 16px 12px; }
+.week .day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.week .dw { font-size: 12px; color: var(--ink3); font-weight: 600; }
+.week .dd { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 800; color: var(--ink); }
+.week .day.fut .dd { color: var(--ink4); }
+.week .day.on .dd { background: var(--ink); color: #fff; }
+.week .dot { width: 6px; height: 6px; border-radius: 50%; background: transparent; }
+.week .dot.lift { background: var(--pri); }
+.week .dot.cardio { background: var(--ink4); }
+
+/* 나의 몸 카드 */
+.hero { margin: 0 16px 12px; padding: 20px; border-radius: var(--r); background: linear-gradient(180deg, #f4f8ff 0%, #dde8ff 58%, #c3d6ff 100%); box-shadow: var(--sh); text-align: center; }
+.hero .between { text-align: left; }
+.hero-title { font-size: 17px; font-weight: 800; }
+.chips { display: flex; gap: 8px; }
+.chip { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(255, 255, 255, .8); font-size: 13px; font-weight: 700; color: var(--ink2); }
+.stage { position: relative; height: 232px; margin-top: 8px; }
+.stage .arc { position: absolute; left: 50%; top: 4px; width: 300px; height: 190px; transform: translateX(-50%); }
+.arc-t, .arc-f { fill: none; stroke-width: 16; stroke-linecap: round; }
+.arc-t { stroke: rgba(255, 255, 255, .85); }
+.arc-f { stroke: var(--pri); }
+.stage .char { position: absolute; left: 50%; bottom: 0; height: 196px; width: auto; transform: translateX(-50%); }
+.stage .char.pump { animation: pump .24s ease-in-out 0s 4 alternate; transform-origin: 50% 100%; }
+@keyframes pump { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.04); } }
+.stage .sweat { position: absolute; left: 50%; top: 40px; width: 150px; height: 75px; transform: translateX(-50%); fill: #8fd3ff; stroke: #4aa8e8; stroke-width: 1.5; animation: drop .24s ease-out both; }
+@keyframes drop { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .stage .char.pump, .stage .sweat { animation: none; } }
+.scoreball { position: absolute; left: 0; top: 0; width: 64px; height: 64px; border-radius: 50%; background: #fff; border: 4px solid var(--pri); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; z-index: 2; }
+.scoreball b { font-size: 20px; font-weight: 800; color: var(--pri-d); }
+.scoreball span { font-size: 12px; font-weight: 700; color: var(--ink2); margin-top: 4px; }
+.bubble { display: inline-block; margin-top: 8px; padding: 8px 16px; border-radius: var(--r2); background: #fff; font-size: 15px; font-weight: 700; box-shadow: var(--sh); }
+.lvname { margin-top: 12px; font-size: 13px; font-weight: 800; color: var(--pri-d); }
+.hero-big { margin-top: 4px; font-size: 17px; font-weight: 700; color: var(--ink2); }
+.hero-big b { font-size: 28px; font-weight: 800; color: var(--ink); }
+.hero-big.bad b { color: var(--bad); }
+.hero-big.good b { color: var(--good); }
+.hero-sub { margin-top: 4px; font-size: 13px; color: var(--ink2); }
+.ladder { display: flex; gap: 4px; margin-top: 16px; }
+.ladder .step { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ladder .step i { display: block; width: 100%; height: 8px; border-radius: var(--r3); background: rgba(255, 255, 255, .85); }
+.ladder .step.past i { background: #8fb0ff; }
+.ladder .step.on i { background: var(--pri); }
+.ladder .step span { font-size: 12px; color: var(--ink3); font-weight: 600; }
+.ladder .step.on span { color: var(--pri-d); font-weight: 800; }
+.hero-foot { margin-top: 12px; }
+.chipbtn { height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(255, 255, 255, .8); color: var(--ink2); font-size: 13px; font-weight: 700; transition: background-color .14s; }
+.chipbtn:active { background: #fff; }
+.chipbtn.on { background: var(--ink); color: #fff; }
+
+/* 최근 운동 */
+.rw { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line2); }
+.rw:first-of-type { border-top: 0; padding-top: 0; }
+.rw-d { width: 44px; height: 44px; border-radius: var(--r2); background: var(--pri-l); color: var(--pri-d); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; flex: none; }
+.rw-d b { font-size: 16px; font-weight: 800; }
+.rw-d span { font-size: 12px; font-weight: 700; }
+.rw-n { font-size: 15px; font-weight: 700; }
+
+/* 차트 */
+.chart { display: block; width: 100%; height: auto; margin-top: 8px; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .goal { stroke: var(--ink3); stroke-width: 1; stroke-dasharray: 4 4; }
+.chart .lab { fill: var(--ink3); font-size: 12px; }
+.chart .ln { fill: none; stroke: var(--pri); stroke-width: 3; stroke-linejoin: round; }
+.chart .pt { fill: #fff; stroke: var(--pri); stroke-width: 2; }
+.chart .pt.now { fill: var(--pri); }
+.chart .b0 { fill: #2f6bff; } .chart .b1 { fill: #8fb0ff; } .chart .b2 { fill: #4e5968; }
+.chart rect.low { fill: var(--bad); }
+.chart path.e0, .chart path.e1, .chart path.e2 { fill: none; stroke-width: 2.5; }
+.chart path.e0 { stroke: #2f6bff; } .chart path.e1 { stroke: #4e5968; } .chart path.e2 { stroke: #8fb0ff; }
+.chart circle.e0 { fill: #2f6bff; } .chart circle.e1 { fill: #4e5968; } .chart circle.e2 { fill: #8fb0ff; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 4px; }
+.legend i { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
+.legend i.b0, .legend i.e0 { background: #2f6bff; } .legend i.b1, .legend i.e2 { background: #8fb0ff; } .legend i.b2, .legend i.e1 { background: #4e5968; }
 .warn { color: var(--bad); font-size: 13px; }
