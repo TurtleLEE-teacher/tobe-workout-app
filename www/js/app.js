@@ -1,4 +1,6 @@
-/* 운동멱살 app.js: 화면(홈, 기록, 리포트, 설정)과 저장 흐름. 1단계: 붙여넣기와 빠른 입력, 노션 대조 저장, 이번 주 게이지. */
+/* 운동멱살 app.js: 화면(홈, 기록, 리포트, 설정)과 저장 흐름.
+ * 1단계: 붙여넣기와 빠른 입력, 노션 대조 저장, 이번 주 게이지.
+ * 2단계 앞당김(2026-12-17): 식단멱살 홈 틀(날짜 줄, 캐릭터 카드), 몸 등급 6단계와 주간 점수, 리포트 차트, 이번 주 쉴, 열 때 노션 자동 가져오기. */
 (function (root) {
   'use strict';
   const WM = root.WM;
@@ -27,7 +29,13 @@
     quick: { date: '', exercises: [] },
     extras: { futsal: false, km: '', min: '', steps: '' },
     sheet: null, sheetData: null, busy: false, importMsg: '', healthMsg: '', apiBase: '',
+    rest: [], syncing: false,
   };
+  // 몸 등급(R3): 점수는 2026-09-28 주부터 쌓는다(11주 시뮬레이션과 같은 시작). 등급은 지난 주 결산 점수로 정한다
+  const SCORE_START = '2026-09-28';
+  const LEVELS = ['비실이', '말랑이', '보통이', '탄탄이', '근육이', '몸짱'];
+  const KEY3 = ['하체', '가슴', '등'];
+  const levelOf = (score) => core.THRESHOLDS.filter((t) => score >= t).length; // 1~6
 
   // ---------- 불러오기 ----------
   async function loadAll() {
@@ -36,6 +44,7 @@
     S.parts = await store.dict('parts');
     S.outbox = (await store.all('outbox')).sort((a, b) => (a.date < b.date ? -1 : 1));
     S.goals = await store.getSetting('goals', []);
+    S.rest = await store.getSetting('restWeeks', []);
     S.apiBase = await store.getSetting('apiBase', '');
     S.configured = await api.configured();
   }
@@ -83,23 +92,116 @@
     const val = kind === 'key' ? v + ' / 10' : String(v);
     return '<div class="bar"><span class="lab">' + esc(label) + '</span><div class="track"><div class="fill ' + cls + '" style="width:' + pct + '%"></div></div><span class="val num">' + esc(val) + '</span></div>';
   }
+  // ---------- 점수와 코치 ----------
+  const isLiftDay = (w) => !!w && (w.exercises || []).some((e) => !core.isCardioExercise(e.name, e.sets) && (e.sets || []).some((s) => s.reps > 0));
+  function scoreState() {
+    const thisMon = core.mondayOf(core.todayKST());
+    const mondays = [];
+    for (let m = SCORE_START; m <= thisMon; m = core.addDays(m, 7)) mondays.push(m);
+    const weeks = core.buildWeeks(S.workouts, mondays, S.parts).map((w) => ({ ...w, rest: S.rest.includes(w.monday) }));
+    const scores = core.weekScores(weeks);
+    const cur = scores[scores.length - 1];
+    const base = scores.length > 1 ? scores[scores.length - 2].score : 0; // 지난 주까지 결산된 점수
+    return { weeks, scores, cur, base, level: levelOf(base), gauge: weeks[weeks.length - 1].gauge || {} };
+  }
+  function coachOf(st) {
+    const g = st.gauge, base = st.base, lv = st.level;
+    const nextName = LEVELS[lv] || '';
+    const upNext = lv < 6 && base + 1 >= core.THRESHOLDS[lv];
+    if (st.cur.rest) return { tone: 'rest', big: '이번 주는 쉴', unit: '', sub: '점수 ' + base + '점 그대로 간다', bubble: '푹 쉬고 다음 주에 보자' };
+    const sum = KEY3.reduce((a, p) => a + Math.min(10, g[p] || 0), 0);
+    const low = KEY3.filter((p) => (g[p] || 0) < 3).map((p) => [p, 3 - (g[p] || 0)]);
+    const room = KEY3.filter((p) => (g[p] || 0) < 10).sort((a, b) => (g[a] || 0) - (g[b] || 0)).map((p) => p + ' ' + (10 - (g[p] || 0)));
+    if (low.length) {
+      const n = low.reduce((a, x) => a + x[1], 0);
+      return { tone: 'bad', big: n + '세트', unit: '더 하면 감점을 피한다', sub: low.map(([p, k]) => p + ' ' + k).join(', ') + '세트가 모자라다(부위별 3세트 미만이면 감점)', bubble: low[0][0] + ' 좀 하자. 말랑해진다' };
+    }
+    if (sum < 15) return { tone: 'mid', big: (15 - sum) + '세트', unit: '더 하면 감점을 피한다', sub: '남은 것: ' + room.join(', ') + '세트', bubble: '조금만 더 하면 된다' };
+    if (sum < 24) return { tone: 'go', big: (24 - sum) + '세트', unit: '더 하면 +1점' + (upNext ? ', ' + nextName + ' 승급' : ''), sub: '남은 것: ' + room.join(', ') + '세트', bubble: upNext ? nextName + '까지 한 걸음' : '이번 주 채우면 +1점' };
+    return { tone: 'good', big: '+' + (st.cur.delta || 1) + '점', unit: '이번 주 확보' + (upNext ? ', ' + nextName + ' 승급 예정' : ''), sub: st.cur.growth ? '기록을 깨서 성장 보너스도 받았다' : '벤치, 스쿌트, 루마니안 중 하나 e1RM 기록을 깨면 +1점 더', bubble: '이번 주 잘하고 있다' };
+  }
+  function arcSvg(rate) {
+    // 식단멱살 홈과 같은 아치 게이지. rate 0~1
+    const r = 120, cx = 150, cy = 150, a0 = Math.PI * 1.1, a1 = Math.PI * -0.1;
+    const pt = (a) => [cx + r * Math.cos(a), cy - r * Math.sin(a)];
+    const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+    const d = 'M' + x0.toFixed(1) + ' ' + y0.toFixed(1) + ' A' + r + ' ' + r + ' 0 1 1 ' + x1.toFixed(1) + ' ' + y1.toFixed(1);
+    const len = r * (a0 - a1);
+    const f = Math.max(0, Math.min(1, rate));
+    return '<svg class="arc" viewBox="0 0 300 190" aria-hidden="true"><path d="' + d + '" class="arc-t"/><path d="' + d + '" class="arc-f" stroke-dasharray="' + (len * f).toFixed(1) + ' ' + len.toFixed(1) + '"/></svg>';
+  }
+  const SWEAT = '<svg class="sweat" viewBox="0 0 120 60" aria-hidden="true"><path d="M14 8c4 7 7 11 7 15a7 7 0 0 1-14 0c0-4 3-8 7-15z"/><path d="M104 2c3 6 6 9 6 13a6 6 0 0 1-12 0c0-4 3-7 6-13z"/><path d="M92 30c3 5 5 8 5 11a5 5 0 0 1-10 0c0-3 2-6 5-11z"/></svg>';
+  function weekStripHtml(today) {
+    const mon = core.mondayOf(today);
+    let h = '<div class="week">';
+    for (let i = 0; i < 7; i++) {
+      const d = core.addDays(mon, i), w = S.workouts.find((x) => x.date === d);
+      const kind = isLiftDay(w) ? 'lift' : w && (w.futsal || w.cardio || (w.exercises || []).length) ? 'cardio' : '';
+      h += '<div class="day' + (d === today ? ' on' : '') + (d > today ? ' fut' : '') + '"><span class="dw">' + DOW[(i + 1) % 7] + '</span><span class="dd num">' + (+d.slice(8, 10)) + '</span><i class="dot ' + kind + '"></i></div>';
+    }
+    return h + '</div>';
+  }
+  function heroHtml(st, today) {
+    const lv = st.level, name = LEVELS[lv - 1], c = coachOf(st);
+    const g = st.gauge, sum = KEY3.reduce((a, p) => a + Math.min(10, g[p] || 0), 0);
+    const mon = core.mondayOf(today);
+    const days = S.workouts.filter((w) => w.date >= mon && w.date <= today && isLiftDay(w)).length;
+    const fut = core.weekFutsal(S.workouts, mon);
+    const trained = isLiftDay(S.workouts.find((x) => x.date === today));
+    const nextAt = core.THRESHOLDS[lv];
+    let h = '<div class="hero"><div class="between"><span class="hero-title">나의 몸</span><div class="chips"><span class="chip num">이번 주 ' + days + '일</span><span class="chip num">풋살 ' + fut + '/2</span></div></div>';
+    h += '<div class="stage"><div class="scoreball"><b class="num">' + st.base + '</b><span>점</span></div>' + arcSvg(sum / 30);
+    h += '<img class="char' + (trained ? ' pump' : '') + '" src="img/char/W' + lv + '.webp" alt="' + esc(name) + '" width="150" height="220">' + (trained ? SWEAT : '') + '</div>';
+    h += '<div class="bubble">' + esc(trained ? '오늘 펌핑 됐다' : c.bubble) + '</div>';
+    h += '<div class="lvname">' + esc(name) + '</div>';
+    h += '<div class="hero-big ' + c.tone + '"><b class="num">' + esc(c.big) + '</b> ' + esc(c.unit) + '</div>';
+    h += '<div class="hero-sub">' + esc(c.sub) + '</div>';
+    h += '<div class="ladder">' + LEVELS.map((n, i) => '<div class="step' + (i + 1 < lv ? ' past' : i + 1 === lv ? ' on' : '') + '"><i></i><span>' + esc(n) + '</span></div>').join('') + '</div>';
+    h += '<div class="between hero-foot"><span class="small">' + (nextAt === undefined ? '몸짱이다. 나쁜 주만 피하면 된다' : esc(LEVELS[lv]) + '까지 <b class="num">' + (nextAt - st.base) + '점</b>') + '</span>' + restBtnHtml(mon) + '</div></div>';
+    return h;
+  }
+  function restBtnHtml(mon) {
+    const on = S.rest.includes(mon);
+    if (on) return '<button class="chipbtn on" data-act="rest">쉴 풀기</button>';
+    const recent = S.rest.some((m) => m < mon && m >= core.addDays(mon, -21));
+    return recent ? '<span class="xs muted">쉴은 4주에 1번</span>' : '<button class="chipbtn" data-act="rest">이번 주 쉴</button>';
+  }
+  async function toggleRest() {
+    const mon = core.mondayOf(core.todayKST());
+    if (S.rest.includes(mon)) { S.rest = S.rest.filter((m) => m !== mon); toast('쉴을 풀었다. 이번 주도 점수에 들어간다'); }
+    else { S.rest = [...S.rest, mon].sort(); toast('이번 주는 쉴으로 둔다. 점수는 그대로다'); }
+    await store.setSetting('restWeeks', S.rest);
+    render();
+  }
+  function recentHtml() {
+    const list = S.workouts.filter(isLiftDay).slice(-3).reverse();
+    if (!list.length) return '';
+    let h = '<div class="card"><h2>최근 운동</h2>';
+    for (const w of list) {
+      const exs = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets));
+      const sets = exs.reduce((a, e) => a + e.sets.filter((s) => s.reps > 0).length, 0);
+      const vol = exs.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.kg || 0) * (s.reps || 0), 0), 0);
+      h += '<div class="rw"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="rw-n">' + esc(exs.slice(0, 3).map((e) => e.name).join(', ') + (exs.length > 3 ? ' 외 ' + (exs.length - 3) : '')) + '</div><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div></div></div>';
+    }
+    return h + '</div>';
+  }
   function homeHtml() {
     const today = core.todayKST(), monday = core.mondayOf(today), sunday = core.addDays(monday, 6);
-    const g = core.weekGauge(S.workouts, monday, S.parts);
+    const st = scoreState();
+    const g = st.gauge;
     const sh = (g['어깨'] || 0) + (g['후면어깨'] || 0);
-    const left = ['하체', '가슴', '등'].filter((p) => (g[p] || 0) < 10).map((p) => p + ' ' + (10 - (g[p] || 0)) + '세트');
-    const fut = core.weekFutsal(S.workouts, monday);
-    let h = '<div class="top"><h1>운동멱살</h1><button class="iconbtn" data-act="settings" aria-label="설정">' + ICON.gear + '</button></div>';
+    let h = '<div class="top"><h1>' + esc(mdLabel(today)) + ' (' + esc(dowOf(today)) + ')</h1><button class="iconbtn" data-act="settings" aria-label="설정">' + ICON.gear + '</button></div>';
+    h += weekStripHtml(today);
     const failed = S.outbox.filter((o) => o.state !== 'diff'), diffs = S.outbox.filter((o) => o.state === 'diff');
     if (failed.length) h += '<div class="card soft"><div class="between"><span class="small">노션에 못 보낸 기록 ' + failed.length + '건</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="flush">다시 보내기</button></div></div>';
     for (const d of diffs) h += '<div class="card soft"><div class="between"><span class="small">' + esc(mdLabel(d.date)) + ' 기록이 노션과 다르다</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="opendiff" data-date="' + esc(d.date) + '">대조하기</button></div></div>';
+    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '노션에서 지난 기록을 가져오는 중이다.' : S.configured ? '아직 기록이 없다. 기록 탭에서 Hevy 글을 붙여 넣는다.' : '설정에서 앱 키를 넣으면 노션 기록을 알아서 가져온다.') + '</p></div>';
+    h += heroHtml(st, today);
     h += '<div class="card"><div class="between"><h2 style="margin:0">이번 주 본세트</h2><span class="small muted num">' + esc(mdLabel(monday) + ' ~ ' + mdLabel(sunday)) + '</span></div>';
     h += barHtml('하체', g['하체'] || 0, 'key') + barHtml('가슴', g['가슴'] || 0, 'key') + barHtml('등', g['등'] || 0, 'key');
     h += '<div style="height:4px"></div>' + barHtml('어깨', sh, 'plain') + barHtml('팔', g['팔'] || 0, 'plain') + barHtml('복근', g['복근'] || 0, 'plain');
-    h += '<p class="small" style="margin:12px 0 0">이번 주 남은 것: <b>' + (left.length ? esc(left.join(', ')) : '없음') + '</b></p>';
-    h += '<div style="margin-top:12px"><span class="badge num">풋살 ' + fut + '/2</span></div></div>';
-    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">아직 기록이 없다. 기록 탭에서 Hevy 글을 붙여 넣거나, 설정에서 노션 기록을 가져온다.</p></div>';
-    h += '<div class="card soft"><p class="small muted" style="margin:0">2단계에서 캐릭터가 온다</p></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">하체, 가슴, 등은 주 10세트가 목표다. 어깨, 팔, 복근은 점수에 들어가지 않는다.</p></div>';
+    h += recentHtml();
     return h;
   }
 
@@ -113,10 +215,82 @@
       rows.push({ m, g, sh: (g['어깨'] || 0) + (g['후면어깨'] || 0) });
     }
     const cell = (v, key) => '<td class="num ' + (key ? (v < 3 ? 'low' : v >= 10 ? 'full' : '') : '') + '">' + v + '</td>';
-    let h = '<div class="top"><h1>리포트</h1></div><div class="card"><h2>최근 8주 부위별 본세트</h2><table class="tbl"><thead><tr><th>주(월요일)</th><th>하체</th><th>가슴</th><th>등</th><th>어깨</th><th>팔</th><th>복근</th></tr></thead><tbody>';
+    let h = '<div class="top"><h1>리포트</h1></div>' + scoreChartHtml() + setsChartHtml(rows.slice().reverse()) + e1rmChartHtml() + '<div class="card"><h2>부위별 본세트 표</h2><table class="tbl"><thead><tr><th>주(월요일)</th><th>하체</th><th>가슴</th><th>등</th><th>어깨</th><th>팔</th><th>복근</th></tr></thead><tbody>';
     for (const r of rows) h += '<tr><td class="num">' + esc(r.m.slice(5).replace('-', '/')) + '</td>' + cell(r.g['하체'] || 0, 1) + cell(r.g['가슴'] || 0, 1) + cell(r.g['등'] || 0, 1) + cell(r.sh) + cell(r.g['팔'] || 0) + cell(r.g['복근'] || 0) + '</tr>';
-    h += '</tbody></table><p class="xs muted" style="margin:12px 0 0">본세트는 그 종목 그날 최고 무게의 90% 미만인 앞쪽 세트(워밍업)를 뺀 수다. 차트는 2단계에서 온다.</p></div>';
+    h += '</tbody></table><p class="xs muted" style="margin:12px 0 0">본세트는 그 종목 그날 최고 무게의 90% 미만인 앞쪽 세트(워밍업)를 뺀 수다.</p></div>';
     return h;
+  }
+  // 차트: 폭 340 기준 SVG. 글자는 12px
+  const CW = 340;
+  const mmdd = (d) => (+d.slice(5, 7)) + '/' + (+d.slice(8, 10));
+  function scoreChartHtml() {
+    const st = scoreState(), sc = st.scores;
+    if (!sc.length) return '';
+    const H = 200, L = 52, R = 12, T = 12, B = 24, maxY = Math.max(16, ...sc.map((s) => s.score + 1)); // 몸짱(15점) 선까지 늘 보인다
+    const x = (i) => L + (sc.length === 1 ? 0 : (i * (CW - L - R)) / (sc.length - 1));
+    const y = (v) => T + (H - T - B) * (1 - v / maxY);
+    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="주간 점수 흐름">';
+    // 등급 선과 이름. 글자가 격치면(14px 안) 아래 이름은 뺀다
+    let lastY = Infinity;
+    core.THRESHOLDS.forEach((t, i) => {
+      if (t > maxY) return;
+      const ty = y(t);
+      s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + ty.toFixed(1) + '" y2="' + ty.toFixed(1) + '" class="grid"/>';
+      const next = core.THRESHOLDS[i + 1];
+      if (next !== undefined && next <= maxY && ty - y(next) < 14) return;
+      if (lastY - ty < 14) return;
+      s += '<text x="' + (L - 6) + '" y="' + (ty + 4).toFixed(1) + '" class="lab" text-anchor="end">' + LEVELS[i] + '</text>';
+      lastY = ty;
+    });
+    let d = '';
+    sc.forEach((p, i) => { const px = x(i).toFixed(1), py = y(p.score).toFixed(1); d += (i ? ' H' + px + ' V' + py : 'M' + px + ' ' + py); });
+    s += '<path d="' + d + '" class="ln"/>';
+    sc.forEach((p, i) => { const last = i === sc.length - 1; s += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(p.score).toFixed(1) + '" r="' + (last ? 5 : 3) + '" class="' + (last ? 'pt now' : 'pt') + '"/>'; });
+    [0, Math.floor((sc.length - 1) / 2), sc.length - 1].filter((v, i, a) => a.indexOf(v) === i).forEach((i) => { s += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="' + (i === 0 ? 'start' : i === sc.length - 1 ? 'end' : 'middle') + '">' + mmdd(sc[i].monday) + '</text>'; });
+    s += '</svg>';
+    const cur = sc[sc.length - 1];
+    return '<div class="card"><div class="between"><h2 style="margin:0">몸 등급 흐름</h2><span class="small muted">' + esc(LEVELS[st.level - 1]) + ' <b class="num" style="color:var(--ink)">' + st.base + '점</b></span></div>' + s + '<p class="xs muted" style="margin:8px 0 0">마지막 점은 이번 주가 지금 끝난다면 ' + cur.score + '점(' + (cur.delta > 0 ? '+' + cur.delta : cur.delta < 0 ? String(cur.delta) : '변동 없음') + ')이다. 점수는 9월 28일 주부터 쌔는다.</p></div>';
+  }
+  function setsChartHtml(rows) {
+    const H = 170, L = 24, R = 8, T = 12, B = 24, maxY = Math.max(12, ...rows.map((r) => Math.max(r.g['하체'] || 0, r.g['가슴'] || 0, r.g['등'] || 0)));
+    const y = (v) => T + (H - T - B) * (1 - v / maxY);
+    const gw = (CW - L - R) / rows.length, bw = Math.min(10, (gw - 6) / 3);
+    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="최근 8주 하체, 가슴, 등 본세트">';
+    s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + y(10).toFixed(1) + '" y2="' + y(10).toFixed(1) + '" class="goal"/><text x="' + (L - 4) + '" y="' + (y(10) + 4).toFixed(1) + '" class="lab" text-anchor="end">10</text>';
+    rows.forEach((r, i) => {
+      KEY3.forEach((p, k) => {
+        const v = r.g[p] || 0, bx = L + i * gw + (gw - bw * 3 - 4) / 2 + k * (bw + 2);
+        s += '<rect x="' + bx.toFixed(1) + '" y="' + y(v).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, H - B - y(v)).toFixed(1) + '" rx="2" class="b' + k + (v < 3 ? ' low' : '') + '"/>';
+      });
+      if (i % 2 === 1 || i === rows.length - 1) s += '<text x="' + (L + i * gw + gw / 2).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="middle">' + mmdd(r.m) + '</text>';
+    });
+    s += '</svg>';
+    return '<div class="card"><h2>최근 8주 본세트</h2><div class="legend"><span><i class="b0"></i>하체</span><span><i class="b1"></i>가슴</span><span><i class="b2"></i>등</span><span class="muted">점선 10세트 목표</span></div>' + s + '</div>';
+  }
+  function e1rmChartHtml() {
+    const thisMon = core.mondayOf(core.todayKST());
+    const mondays = [];
+    for (let i = 15; i >= 0; i--) mondays.push(core.addDays(thisMon, -7 * i));
+    const bests = mondays.map((m) => core.weekBest(S.workouts, m));
+    const keys = [['벤치', '벤치프레스'], ['스쿌트', '스쿌트'], ['루마니안', '루마니안']];
+    const vals = bests.flatMap((b) => keys.map(([k]) => b[k]).filter((v) => v > 0));
+    if (!vals.length) return '';
+    const H = 170, L = 32, R = 8, T = 12, B = 24, lo = Math.floor(Math.min(...vals) / 10) * 10, hi = Math.ceil(Math.max(...vals) / 10) * 10 || lo + 10;
+    const x = (i) => L + (i * (CW - L - R)) / (mondays.length - 1);
+    const y = (v) => T + (H - T - B) * (1 - (v - lo) / Math.max(10, hi - lo));
+    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="최근 16주 추정 1RM">';
+    [lo, hi].forEach((v) => { s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="grid"/><text x="' + (L - 4) + '" y="' + (y(v) + 4).toFixed(1) + '" class="lab" text-anchor="end">' + v + '</text>'; });
+    const legend = [];
+    keys.forEach(([k, label], ki) => {
+      const pts = bests.map((b, i) => (b[k] > 0 ? [x(i), y(b[k]), b[k]] : null)).filter(Boolean);
+      if (!pts.length) return;
+      s += '<path d="' + pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ') + '" class="e' + ki + '"/>';
+      pts.forEach((p) => { s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" class="e' + ki + ' dotc"/>'; });
+      legend.push('<span><i class="e' + ki + '"></i>' + label + ' <b class="num">' + Math.round(pts[pts.length - 1][2]) + 'kg</b></span>');
+    });
+    [0, 8, 15].forEach((i) => { s += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="' + (i === 0 ? 'start' : i === 15 ? 'end' : 'middle') + '">' + mmdd(mondays[i]) + '</text>'; });
+    s += '</svg>';
+    return '<div class="card"><h2>추정 1RM (주별 최고)</h2><div class="legend">' + legend.join('') + '</div>' + s + '<p class="xs muted" style="margin:8px 0 0">3~12회 세트로 계산한다(무게 × (1 + 횟수/30)). 성장 보너스는 이 값이 지난 4주 최고를 넘을 때다.</p></div>';
   }
 
   // ---------- 기록: 공통 ----------
@@ -396,26 +570,34 @@
     S.apiBase = base;
     S.configured = await api.configured();
     toast(S.configured ? '저장했다' : '앱 키가 아직 없다');
-    if (S.configured) refreshGoals();
+    if (S.configured) { refreshGoals(); autoSync(); }
     $('#cfgKey').value = '';
     render();
   }
   async function refreshGoals() {
     try { S.goals = await api.goals(); await store.setSetting('goals', S.goals); } catch (e) { /* 다음에 */ }
   }
-  async function importRecords() {
+  // 노션 기록을 폰에 넣는다. 폰에서 직접 저장한 날(붙여넣기, 빠른 입력)은 건드리지 않는다.
+  // 세트도 유산소도 풋살도 없는 행(휴식, 부상, 감기)은 운동한 날로 넣지 않는다.
+  async function importRecords(from, quiet) {
     const out = $('#importOut');
     if (!S.configured) { S.importMsg = '앱 키부터 저장한다'; if (out) out.textContent = S.importMsg; return; }
-    S.importMsg = '가져오는 중'; if (out) out.textContent = S.importMsg;
+    if (!quiet) { S.importMsg = '가져오는 중'; if (out) out.textContent = S.importMsg; }
     try {
-      const recs = await api.records('2026-01-01');
-      let n = 0, skip = 0;
+      const recs = await api.records(from || '2026-01-01');
+      let n = 0, skip = 0, empty = 0;
       for (const r of recs) {
         const local = S.workouts.find((x) => x.date === r.date);
         if (local && local.source !== 'notion') { skip++; continue; }
+        const c0 = r.cardio || {};
+        if (!Object.keys(r.sets || {}).length && !c0.min && !c0.km && !(r.types || []).includes('풋살')) {
+          empty++;
+          if (local) { await store.del('workouts', r.date); S.workouts = S.workouts.filter((x) => x.date !== r.date); }
+          continue;
+        }
         const exercises = Object.entries(r.sets || {}).map(([name, sets]) => ({ name, note: '', sets: sets.map(([kg, reps]) => ({ kg: kg || null, reps, sec: null, km: null, type: 'n' })) }));
         const c = r.cardio || {};
-        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: '', hevyUrl: '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion' };
+        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: '', hevyUrl: '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
         await store.put('workouts', w);
         const i = S.workouts.findIndex((x) => x.date === r.date);
         if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
@@ -430,9 +612,23 @@
         if (Object.prototype.hasOwnProperty.call(S.aliases, k)) continue;
         S.aliases[k] = la[k]; await store.setDict('aliases', k, la[k]); learned++;
       }
-      S.importMsg = n + '일 가져왔다' + (skip ? ', 폰 기록이 있는 ' + skip + '일은 그대로 뒀다' : '') + '. 운동 목표 ' + S.goals.length + '개' + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
+      S.importMsg = n + '일 가져왔다' + (skip ? ', 폰 기록이 있는 ' + skip + '일은 그대로 뒀다' : '') + (empty ? ', 쉴었던 날 ' + empty + '일은 빼다' : '') + '. 운동 목표 ' + S.goals.length + '개' + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
+      await store.setSetting('lastSync', Date.now());
     } catch (e) { S.importMsg = '가져오지 못했다: ' + e.message; }
     const o2 = $('#importOut'); if (o2) o2.textContent = S.importMsg;
+  }
+  // 앱을 열 때: 처음이면 올해 기록 전부, 아니면 최근 3주를 노션에서 다시 읽는다(노션 AI 로 넣은 날도 홈에 뜨게)
+  const IMPORT_VER = 2;
+  async function autoSync() {
+    if (!S.configured || S.syncing) return;
+    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기
+    const ver = await store.getSetting('importVer', 0);
+    const first = !S.workouts.some((w) => w.source === 'notion') || ver < IMPORT_VER;
+    S.syncing = true; if (first && S.tab !== 'rec') render();
+    try {
+      await importRecords(first ? '2026-01-01' : core.addDays(core.mondayOf(core.todayKST()), -21), true);
+      if (first && !/못했다/.test(S.importMsg || '')) await store.setSetting('importVer', IMPORT_VER);
+    } finally { S.syncing = false; if (!S.sheet && S.tab !== 'rec') render(); } // 기록 탭에서 쓰는 중이면 화면을 다시 그리지 않는다
   }
   async function checkHealth() {
     const out = $('#healthOut');
@@ -482,7 +678,8 @@
       else if (act === 'overwrite') await resolveCompare('overwrite');
       else if (act === 'keep') await resolveCompare('keep');
       else if (act === 'health') await checkHealth();
-      else if (act === 'import') await importRecords();
+      else if (act === 'import') await importRecords('2026-01-01');
+      else if (act === 'rest') await toggleRest();
     } catch (e) { toast('막혔다: ' + e.message); }
   });
   doc.addEventListener('input', (ev) => {
@@ -512,6 +709,7 @@
     if (S.configured) {
       refreshGoals();
       if (S.outbox.some((o) => o.state !== 'diff')) flushOutbox();
+      autoSync();
     }
   }
   init().catch((e) => { const t = $('#toast'); if (t) { t.textContent = '시작하지 못했다: ' + e.message; t.hidden = false; } });

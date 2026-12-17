@@ -251,6 +251,116 @@
     return { sets: res, declared };
   }
   function parseDetail(text) { return parseSetsDetail(text).sets; }
+
+  // ---------- 옛 세부 기록 (2026년 2월 ~ 7월에 노션 AI 가 쓴 여러 모양) ----------
+  // parseSetsDetail 이 한 세트도 못 읽은 날에만 쓴다. 헬스 코치와 같아야 하는 parseSetsDetail 은 바꾸지 않는다.
+  // 읽는 모양: [이름] 60×5, 70×5 / 이름 50kg: 10/10/6 / 이름 70kg 7/6/3, 65kg 3/4 / 이름 70kg×5세트 (5,5,4) /
+  //   이름: 13/6/4회 (50kg) / 이름: 13회, 5회, 4회 (맨몸) / 이름 없는 60×5 줄(그날 메인 운동 1 이름을 쓴다)
+  const LEG_CARDIO = /러닝|유산소|천국의 ?계단|트레드밀|걷기|풋살|축구|사이클|줄넘기/;
+  const LEG_SKIP = /^(https?:|출처|원본|Hevy|hevy\.com|컨디션|특이사항|회복|※|메인 근력 운동 없음)/i;
+  function cleanLegacyName(s) {
+    return String(s || '')
+      .replace(/^[\s\-\u2022]+/, '')
+      .replace(/^\D{0,2}\s*메인\s*\d\s*/, '')
+      .replace(/\u00b7.*$/, '')
+      .replace(/\s*\d+\s*세트\s*$/, '')
+      .replace(/\((?:메인|세부)\s*\d?\)/g, '')
+      .replace(/\(맨몸\)|\(BW\)/gi, '')
+      .replace(/\s*세트별\s*$/, '')
+      .replace(/[:\s]+$/, '')
+      .trim();
+  }
+  function parseLegacyDetail(text, fallbackName) {
+    const res = {};
+    const add = (name, sets) => {
+      name = cleanLegacyName(name);
+      sets = sets.filter(([kg, r]) => r > 0 && r <= 100 && kg >= 0 && kg < 400);
+      if (!name || !/[가-힣A-Za-z]/.test(name) || LEG_CARDIO.test(name) || !sets.length) return false;
+      (res[name] = res[name] || []).push(...sets);
+      return true;
+    };
+    let cur = '';
+    const chunks = String(text || '').replace(/\r/g, '').split(/\n|\s\|\s|(?=\[)|\.\s+(?=[가-힣A-Za-z\[])|\s\/\s(?=[가-힣A-Za-z\[])|\s\u00b7\s/);
+    for (let s of chunks) {
+      s = String(s || '').trim().replace(/^[-\u2022]\s*/, '');
+      if (!s || LEG_SKIP.test(s)) continue;
+      const bm = s.match(/^\[([^\]]+)\]\s*(.*)$/);
+      if (bm) { cur = cleanLegacyName(bm[1]); s = bm[2]; }
+      // 요약 괄호와 요약 꼬리, 빈 봉 워밍업은 뺀다
+      s = s.replace(/\((?=[^)]*(?:총|평균|볼륨|Vol|세트|※|휴식))[^)]*\)/gi, ' ');
+      s = s.split(/→\s*(?=총|Vol)|총\s*Vol|총\s*볼륨|총볼륨/i)[0];
+      s = s.replace(/(?:워밍업\s*)?빈봉\s*[×xX]?\s*\d+\s*(?:번|회)?(?:\s*워밍업)?(?:\s*제외)?/g, ' ').replace(/→/g, ' ');
+      s = s.replace(/,\s*세트간.*$/, '');
+      if (!/\d/.test(s)) continue;
+      let sets = [], first = -1;
+      const mark = (i) => { if (first < 0 || i < first) first = i; };
+      // ① 무게×세트 (횟수 목록)
+      for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*kg\s*[×xX]\s*(\d+)\s*세트\s*\(([\d,\s/]+)\)/g)) { mark(m.index); for (const r of m[3].split(/[,/]/)) sets.push([+m[1], parseInt(r, 10)]); }
+      if (!sets.length) {
+        // ② 무게×횟수 짝
+        for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(?:kg)?\s*[×xX]\s*(\d+)(?!\s*세트|\d)/g)) { mark(m.index); sets.push([+m[1], +m[2]]); }
+      }
+      if (!sets.length) {
+        // ③ 무게 다음 횟수 목록 (50kg: 10/10/6, 65kg 3/4, 22.5kg 6)
+        for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*kg\s*:?\s*(\d+(?:\s*\/\s*\d+)*)(?![\d.]*\s*(?:kg|[×xX]|km|분|초|세트))/g)) { mark(m.index); for (const r of m[2].split('/')) sets.push([+m[1], parseInt(r, 10)]); }
+      }
+      if (!sets.length && !/보\b|보\s|걸음|보행|kcal|bpm|심박|칼로리|거리|km|분|초|진단|골절|부상|통증|\d+월\s*\d+일/i.test(s)) {
+        // ④ 횟수 목록 다음 (무게) 또는 (맨몸). 목록이 줄 끝에 있을 때만 읽는다(날짜 12/12, 천 단위 쉼표를 세트로 읽지 않게)
+        const m = s.match(/(\d+(?:(?:\s*\/\s*|회\s*,\s*|,\s+)\d+)+)\s*회?\s*(?:\((\d+(?:\.\d+)?)\s*kg\)|\((?:맨몸|BW)\))?[\s.,]*$/i);
+        if (m) { mark(m.index); const kg = m[2] ? +m[2] : 0; for (const r of m[1].split(/[\/,]/)) sets.push([kg, parseInt(r, 10)]); }
+      }
+      if (!sets.length) continue;
+      let name = cleanLegacyName(s.slice(0, Math.max(0, first)));
+      if (!name || !/[가-힣A-Za-z]{2}/.test(name)) name = cur || fallbackName || '';
+      if (LEG_CARDIO.test(name)) continue;
+      add(name, sets);
+    }
+    return res;
+  }
+  // 세부 기록이 없거나 못 읽는 날은 메인 운동 1~5 의 숫자(무게, 세트, 평균 횟수)로 세트를 만든다
+  function setsFromMains(mains) {
+    const res = {};
+    for (const m of mains || []) {
+      if (!m || !m.name || LEG_CARDIO.test(m.name)) continue;
+      const n = Math.round(+m.sets || 0), reps = Math.round(+m.reps || 0);
+      if (!(n > 0 && n <= 20 && reps > 0 && reps <= 100)) continue;
+      const kg = +m.kg > 1 ? +m.kg : 0;
+      res[m.name] = Array.from({ length: n }, () => [kg, reps]);
+    }
+    return res;
+  }
+  // 노션 한 행에서 세트를 꺼낸다. from: detail(지금 모양), legacy(옛 모양), mains(메인 숫자로 만듦), ''(없음)
+  function parseDetailAll(detail, mains) {
+    let sets = parseSetsDetail(detail).sets;
+    if (Object.keys(sets).length) return { sets, from: 'detail' };
+    const fb = (mains || []).find((m) => m && m.name && !LEG_CARDIO.test(m.name));
+    sets = parseLegacyDetail(detail, fb ? fb.name : '');
+    if (Object.keys(sets).length) return { sets, from: 'legacy' };
+    sets = setsFromMains(mains);
+    if (Object.keys(sets).length) return { sets, from: 'mains' };
+    return { sets: {}, from: '' };
+  }
+  // 같은 날 노션 행이 둘 이상이면 하나로 합친다(헬스장 + 풋살, 완료 + 휴식). 세트는 종목별로 이어 붙인다
+  function mergeDayRecords(records) {
+    const by = new Map();
+    for (const r of records || []) {
+      if (!r || !r.date) continue;
+      const a = by.get(r.date);
+      if (!a) { by.set(r.date, { ...r, sets: { ...(r.sets || {}) }, parts: [...(r.parts || [])], types: [...(r.types || [])], cardio: { ...(r.cardio || {}) }, rows: 1 }); continue; }
+      for (const [k, v] of Object.entries(r.sets || {})) a.sets[k] = (a.sets[k] || []).concat(v);
+      a.parts = [...new Set([...a.parts, ...(r.parts || [])])];
+      a.types = [...new Set([...a.types, ...(r.types || [])])];
+      const c = r.cardio || {};
+      a.cardio = { min: (a.cardio.min || 0) + (c.min || 0) || null, km: round2((a.cardio.km || 0) + (c.km || 0)) || null };
+      a.abs = (a.abs || 0) + (r.abs || 0) || null;
+      a.detail = [a.detail, r.detail].filter((x) => String(x || '').trim()).join('\n');
+      a.mains = (a.mains || []).concat(r.mains || []);
+      if (!a.from || (a.from === 'mains' && r.from && r.from !== 'mains')) a.from = r.from || a.from;
+      if ((!a.status || a.status !== '완료') && r.status === '완료') { a.status = r.status; a.pageUrl = r.pageUrl || a.pageUrl; a.time = r.time || a.time; }
+      a.rows++;
+    }
+    return [...by.values()].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  }
   function parseDetailWarn(detail) {
     const { sets, declared } = parseSetsDetail(detail);
     const out = [];
@@ -605,7 +715,7 @@
     VERSION: '0.1.0', PART_LIST,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
-    parseDetail, parseSetsDetail, parseDetailWarn,
+    parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
     partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf,
     matchGoal, canonicalName, nz, eqTag,
     e1rm, weekBest, buildWeeks, weekScores, weekFutsal, isCardioExercise, mergeByName, learnAliases,
