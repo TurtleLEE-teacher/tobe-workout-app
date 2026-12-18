@@ -6,7 +6,7 @@
   const S = ui.S, esc = ui.esc;
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
-  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals'];
+  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince'];
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
   const PRIVACY_URL = /workers\.dev$/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
 
@@ -38,9 +38,11 @@
     h += '<div class="card"><h2>데이터</h2><div class="stack"><button class="btn sub sm" data-act="mybackup">백업 파일 내보내기</button>';
     h += '<label class="btn gray sm" role="button">백업 파일 불러오기<input type="file" accept="application/json,.json" data-my="file" hidden></label>';
     h += '<label class="btn gray sm" role="button">다른 앱 기록 파일 가져오기 (CSV)' + CSV_INPUT + '</label>';
-    h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button></div>';
-    h += '<p class="xs muted" style="margin:12px 0 0">Hevy, Strong, FitNotes 에서 내보낸 CSV 파일을 고르면 지난 기록이 한 번에 들어온다. 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽는다.</p>';
+    h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button>';
+    h += '<button class="btn gray sm" data-act="mynotioncsv">노션용 CSV 내보내기</button></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">Hevy, Strong, FitNotes 에서 내보낸 CSV 파일을 고르면 지난 기록이 한 번에 들어온다. 노션 템플릿에서 내보낸 CSV 와 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽는다. 노션용 CSV 는 노션 템플릿의 「운동 기록」 표에 「CSV 병합」으로 넣는다.</p>';
     h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p>';
+    if (S.notionCsvSince) h += '<p class="xs muted" style="margin:8px 0 0">노션용 CSV: ' + esc(ui.mdLabel(S.notionCsvSince)) + '까지 내보냈다. 다음에는 그 뒤 기록만 나간다. <button class="link" style="padding:0" data-act="mynotioncsvall">전체 다시 내보내기</button></p>';
     h += '<div style="text-align:center;margin-top:8px"><button class="link" data-act="mywipe">모든 기록 지우기</button></div></div>';
     // 개인 연결(노션): 개발자 본인용이라 연결돼 있거나, 앱 정보를 5번 눌렀을 때만 보인다
     if (S.configured || S.devOpen) {
@@ -148,6 +150,30 @@
     ui.render();
     ui.toast('다른 앱 기록 ' + n + '일을 가져왔다');
   }
+  // 노션 템플릿 「운동 기록」 표에 넣을 CSV (하루 한 줄)
+  // 처음에는 전부, 그다음부터는 지난번에 내보낸 날 뒤의 새 기록만(노션 「CSV 병합」은 같은 날이 또 들어가면 줄이 겹친다)
+  async function exportNotionCsv(all) {
+    const since = all ? '' : S.notionCsvSince || '';
+    const list = S.workouts.filter((w) => w.date > since);
+    const text = core.notionCsv(list, ui.partDict ? ui.partDict() : null);
+    const n = text.split('\n').length - 1;
+    if (!n) { ui.toast(since ? ui.mdLabel(since) + ' 뒤로 새 기록이 없다' : '내보낼 운동 기록이 없다'); return; }
+    const fname = '운동멱살_노션용_' + core.todayKST() + '.csv';
+    if (WM.native && WM.native.isNative()) {
+      try { await WM.native.saveText(fname, text, '노션용 CSV 저장'); } catch (e) { ui.toast('파일을 만들지 못했다: ' + e.message); return; }
+    } else {
+      const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+      const a = doc.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      doc.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+    S.notionCsvSince = list.reduce((m, w) => (w.date > m ? w.date : m), since);
+    await store.setSetting('notionCsvSince', S.notionCsvSince);
+    ui.toast('노션용 CSV 를 만들었다(' + (since ? '새 기록 ' : '운동 ') + n + '일)');
+    ui.render();
+  }
   async function act(a, el, ds) {
     if (a === 'myset') {
       const k = ds.k, v = ds.v;
@@ -165,6 +191,8 @@
     if (a === 'mybackup') { await exportBackup(); return true; }
     if (a === 'mycsvunit') { const r = csvRead(S.csvText || '', ds.v); if (!r.error) ui.openSheet('mycsv', r); return true; }
     if (a === 'mycsvgo') { await csvImport(); return true; }
+    if (a === 'mynotioncsv') { await exportNotionCsv(false); return true; }
+    if (a === 'mynotioncsvall') { await exportNotionCsv(true); return true; }
     if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
     if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
     if (a === 'myprivacy') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(PRIVACY_URL); return true; } return false; }
@@ -177,7 +205,7 @@
     if (el.dataset && el.dataset.my === 'file') { const f = el.files && el.files[0]; if (f) await importBackup(f); el.value = ''; return true; }
     return false;
   }
-  async function init() { S.lastBackup = await store.getSetting('lastBackup', ''); }
+  async function init() { S.lastBackup = await store.getSetting('lastBackup', ''); S.notionCsvSince = await store.getSetting('notionCsvSince', ''); }
   // 모든 기록 지우기: 폰 안 저장소를 모두 비우고 처음 화면으로 돌아간다. 노션으로 보낸 기록은 노션에 남는다
   const STORES = ['workouts', 'aliases', 'parts', 'outbox', 'settings', 'compares'];
   async function wipeAll() {

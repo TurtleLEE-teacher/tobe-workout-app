@@ -595,6 +595,7 @@
     const rows = parseCsv(text);
     if (rows.length < 2) return { error: '읽을 줄이 없다' };
     const heads = rows[0].map(csvHead);
+    if (heads.includes('세부 기록')) return csvDayRows(rows, heads);
     const col = {};
     for (const [key, names] of CSV_COLS) {
       const i = heads.findIndex((h, j) => names.includes(h) && !Object.values(col).includes(j));
@@ -646,6 +647,58 @@
     }
     const workouts = [...days.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     return { app, unitKnown, workouts, sets, bad, first: workouts.length ? workouts[0].date : '', last: workouts.length ? workouts[workouts.length - 1].date : '' };
+  }
+
+  // ---------- 노션 템플릿과 주고받는 CSV (하루 한 줄) ----------
+  // 노션 템플릿 「운동 기록」 DB 의 속성 이름과 같다. 노션에서 「CSV 병합」으로 넣고, 노션에서 내보낸 CSV 를 다시 앱으로 가져온다.
+  const NOTION_CSV_HEAD = ['이름', '날짜', '운동 유형', '부위', '종목', '세트 수', '볼륨(kg)', '유산소(분)', '유산소(km)', '세부 기록', '메모'];
+  const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  function notionCsv(workouts, userDict) {
+    const out = [NOTION_CSV_HEAD.join(',')];
+    for (const w of workouts || []) {
+      if (!w || !/^\d{4}-\d{2}-\d{2}$/.test(w.date)) continue;
+      const lifts = (w.exercises || []).filter((e) => !isCardioExercise(e.name, e.sets) && (e.sets || []).some((s) => repsOf(s) > 0));
+      const sets = lifts.reduce((a, e) => a + e.sets.filter((s) => repsOf(s) > 0).length, 0);
+      const vol = lifts.reduce((a, e) => a + exVolume(e.sets), 0);
+      const c = cardioOf(w);
+      const types = [];
+      if (sets) types.push('근력');
+      if (c.min || c.km) types.push('유산소');
+      if (w.futsal) types.push('풋살');
+      if (!types.length) continue;
+      const parts = [...new Set(lifts.map((e) => partOf(e.name, userDict)).filter((p) => p !== '기타'))];
+      const name = (+w.date.slice(5, 7)) + '월 ' + (+w.date.slice(8, 10)) + '일 운동';
+      out.push([name, w.date, types.join(', '), parts.join(', '), lifts.map((e) => e.name).join(', '), sets || '', vol ? Math.round(vol) : '', c.min ? round1(c.min) : '', c.km ? round2(c.km) : '', detailText({ ...w, note: '' }), w.note || ''].map(csvCell).join(','));
+    }
+    return out.join('\n');
+  }
+  // 하루 한 줄 파일(노션 템플릿, 노션 운동 기록 DB 내보내기): 「세부 기록」 글을 세트로 읽는다
+  function csvDayRows(rows, heads) {
+    const idx = (names) => heads.findIndex((h) => names.includes(h));
+    const iDate = idx(['날짜', 'work out date', 'workout date', 'date', '운동 날짜']), iDetail = heads.indexOf('세부 기록');
+    const iMemo = idx(['메모']), iMin = idx(['유산소 분', '유산소 시간 분']), iKm = idx(['유산소 km', '유산소 거리 km']), iType = idx(['운동 유형', '운동유형']);
+    if (iDate < 0) return { error: '날짜 머리글을 찾지 못했다' };
+    const cell = (r, i) => (i < 0 ? '' : String(r[i] == null ? '' : r[i]).trim());
+    const num = (s) => { if (!s) return 0; const n = toNum(s); return isFinite(n) && n > 0 ? n : 0; };
+    const days = new Map();
+    let sets = 0, bad = 0;
+    for (const r of rows.slice(1)) {
+      const d = csvDate(cell(r, iDate));
+      if (!d) { bad++; continue; }
+      const detail = cell(r, iDetail);
+      const exercises = Object.entries(parseDetailAll(detail, []).sets).map(([name, ss]) => ({ name, note: '', sets: ss.map(([kg, reps]) => ({ kg: kg || null, reps: reps || null, sec: null, km: null, type: 'n' })) }));
+      const min = num(cell(r, iMin)), km = num(cell(r, iKm)), futsal = /풋살/.test(cell(r, iType));
+      if (!exercises.length && !min && !km && !futsal) continue;
+      const note = cell(r, iMemo) || noteFromDetail(detail, exercises.length > 0);
+      const w = days.get(d.date) || { date: d.date, time: d.time, title: '', note: '', hevyUrl: '', exercises: [], cardio: null, futsal: false, source: 'csv', from: '노션' };
+      for (const e of exercises) { const x = w.exercises.find((y) => y.name === e.name); if (x) x.sets.push(...e.sets); else w.exercises.push(e); sets += e.sets.length; }
+      if (min || km) w.cardio = { min: ((w.cardio && w.cardio.min) || 0) + min, sec: 0, km: ((w.cardio && w.cardio.km) || 0) + km, steps: 0 };
+      if (futsal) w.futsal = true;
+      if (note && !w.note.includes(note)) w.note = w.note ? w.note + '\n' + note : note;
+      days.set(d.date, w);
+    }
+    const workouts = [...days.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return { app: '노션', unitKnown: true, workouts, sets, bad, first: workouts.length ? workouts[0].date : '', last: workouts.length ? workouts[workouts.length - 1].date : '' };
   }
 
   // 노션 「세부 기록」에서 화면에 보일 메모만 고른다.
@@ -998,7 +1051,7 @@
   }
 
   return {
-    VERSION: '0.2.0', PART_LIST, noteFromDetail, parseCsv, csvWorkouts,
+    VERSION: '0.2.0', PART_LIST, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,

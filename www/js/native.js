@@ -7,11 +7,11 @@
   const plugin = (n) => (isNative() && cap().Plugins ? cap().Plugins[n] || null : null);
 
   // 백업 파일: 앱 캐시에 쓰고 공유 창을 띄운다(드라이브, 내 파일, 메일 등으로 저장)
-  async function saveText(name, text) {
+  async function saveText(name, text, title) {
     const FS = plugin('Filesystem'), SH = plugin('Share');
     if (!FS || !SH) return false;
     const r = await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
-    try { await SH.share({ title: name, dialogTitle: '백업 파일 저장', files: [r.uri] }); } catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
+    try { await SH.share({ title: name, dialogTitle: title || '백업 파일 저장', files: [r.uri] }); } catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
     return true;
   }
   function onBack(fn) { const A = plugin('App'); if (A) A.addListener('backButton', fn); }
