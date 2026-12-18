@@ -332,6 +332,7 @@ async function handleApi(request, env, url) {
 function serveStatic(url) {
   let p = url.pathname;
   if (p === '/') p = '/index.html';
+  if (p === '/privacy') p = '/privacy.html';
   const a = ASSETS[p];
   if (!a) return new Response('없는 파일', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
   if (a.b64) {
