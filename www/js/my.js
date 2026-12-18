@@ -7,6 +7,7 @@
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
   const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals'];
+  const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
   const PRIVACY_URL = /workers\.dev$/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
 
   function seg(key, opts) {
@@ -36,17 +37,21 @@
     // 데이터
     h += '<div class="card"><h2>데이터</h2><div class="stack"><button class="btn sub sm" data-act="mybackup">백업 파일 내보내기</button>';
     h += '<label class="btn gray sm" role="button">백업 파일 불러오기<input type="file" accept="application/json,.json" data-my="file" hidden></label>';
+    h += '<label class="btn gray sm" role="button">다른 앱 기록 파일 가져오기 (CSV)' + CSV_INPUT + '</label>';
     h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">Hevy, Strong, FitNotes 에서 내보낸 CSV 파일을 고르면 지난 기록이 한 번에 들어온다. 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽는다.</p>';
     h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p>';
     h += '<div style="text-align:center;margin-top:8px"><button class="link" data-act="mywipe">모든 기록 지우기</button></div></div>';
     // 개인 연결(노션): 개발자 본인용이라 연결돼 있거나, 앱 정보를 5번 눌렀을 때만 보인다
-    if (S.configured || S.devOpen) h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
+    if (S.configured || S.devOpen) {
+    h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
     h += '<form id="cfgForm" autocomplete="on" style="margin-top:12px"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>';
     h += '<label class="field" style="margin-top:0"><span>앱 키' + (S.configured ? ' (저장돼 있다. 바꿀 때만 입력)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>';
     h += '<label class="field"><span>서버 주소 (보통 비워 둔다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
     h += '<button class="btn" type="submit">저장</button></form>';
     h += '<div class="stack" style="margin-top:12px"><button class="btn sub sm" data-act="health">서버와 노션 확인</button><div class="small" id="healthOut">' + esc(S.healthMsg) + '</div>';
     h += '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></details>';
+    }
     // 앱 정보
     const ver = (doc.querySelector('meta[name=app-build]') || {}).content || '';
     h += '<div class="card soft"><div class="small muted" data-act="myver">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div><div class="small" style="margin-top:8px"><a class="link" href="' + PRIVACY_URL + '" target="_blank" rel="noopener" data-act="myprivacy">개인정보 처리방침</a></div></div>';
@@ -87,6 +92,62 @@
     ui.render();
     ui.toast('백업에서 운동 ' + n + '일을 불러왔다');
   }
+  // ---------- 다른 앱 기록 파일(CSV) ----------
+  function csvRead(text, unit) {
+    const r = core.csvWorkouts(text, { unit });
+    if (r.error) return r;
+    const exdb = WM.exdb, renamed = new Set(), kept = new Set();
+    for (const w of r.workouts) for (const e of w.exercises) {
+      if (exdb && exdb.find(e.name)) continue;
+      const ko = exdb && exdb.fromEnglish(e.name);
+      if (ko) { renamed.add(e.name); e.name = ko; } else kept.add(e.name);
+    }
+    // 이름을 바꾸다 같은 날 같은 종목이 둘이 되면 합친다
+    for (const w of r.workouts) {
+      const m = new Map();
+      for (const e of w.exercises) { if (m.has(e.name)) { const x = m.get(e.name); x.sets.push(...e.sets); if (e.note && !x.note.includes(e.note)) x.note = (x.note ? x.note + ' ' : '') + e.note; } else m.set(e.name, e); }
+      w.exercises = [...m.values()];
+    }
+    const have = new Set(S.workouts.map((w) => w.date));
+    r.fresh = r.workouts.filter((w) => !have.has(w.date));
+    r.skip = r.workouts.length - r.fresh.length;
+    r.renamed = renamed.size; r.kept = [...kept];
+    r.unit = unit;
+    return r;
+  }
+  async function csvOpen(file) {
+    let text;
+    try { text = await file.text(); } catch (e) { ui.toast('파일을 읽지 못했다'); return; }
+    const r = csvRead(text, 'kg');
+    if (r.error) { ui.toast('기록 파일로 읽지 못했다: ' + r.error); return; }
+    if (!r.workouts.length) { ui.toast('파일에 세트가 없다'); return; }
+    S.csvText = text;
+    ui.openSheet('mycsv', r);
+  }
+  function csvSheetHtml() {
+    const r = S.sheetData || {};
+    const dot = (d) => String(d || '').replace(/-/g, '.');
+    let h = '<div class="panel"><div class="top"><h1>다른 앱 기록 가져오기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card">';
+    h += '<div class="small muted">' + esc(r.app === '표' ? '표 파일' : r.app + ' 파일') + '로 읽었다</div>';
+    h += '<div class="big num" style="margin-top:4px">' + (r.fresh || []).length + '일</div>';
+    h += '<p class="small" style="margin:8px 0 0">파일: 운동 ' + (r.workouts || []).length + '일, 세트 ' + core.fmtInt(r.sets || 0) + '개 (' + esc(dot(r.first) + ' ~ ' + dot(r.last)) + ')</p>';
+    h += '<p class="small" style="margin:4px 0 0">' + (r.skip ? '폰에 기록이 있는 ' + r.skip + '일은 건너뛰고 ' : '') + '새로 ' + (r.fresh || []).length + '일을 더한다' + (r.bad ? '. 날짜나 종목이 없는 ' + r.bad + '줄은 뺐다' : '') + '</p>';
+    if (r.renamed || (r.kept || []).length) h += '<p class="xs muted" style="margin:8px 0 0">' + (r.renamed ? '종목 이름 ' + r.renamed + '개를 한국어 이름으로 바꿨다. ' : '') + ((r.kept || []).length ? '사전에 없는 ' + r.kept.length + '개는 그대로 둔다: ' + esc(r.kept.slice(0, 5).join(', ')) + (r.kept.length > 5 ? ' 외 ' + (r.kept.length - 5) : '') : '') + '</p>';
+    if (!r.unitKnown) h += '<div class="field"><span>파일의 무게 단위</span><div class="seg2">' + [['kg', 'kg'], ['lb', '파운드 (lb)']].map(([v, l]) => '<button class="' + (r.unit === v ? 'on' : '') + '" data-act="mycsvunit" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
+    h += '<div class="stack" style="margin-top:16px">' + ((r.fresh || []).length ? '<button class="btn" data-act="mycsvgo">' + r.fresh.length + '일 가져오기</button>' : '<p class="small muted" style="margin:0;text-align:center">새로 들어올 날이 없다</p>') + '<button class="btn gray" data-act="close">닫기</button></div></div></div>';
+    return h;
+  }
+  async function csvImport() {
+    const r = S.sheetData;
+    if (!r || !r.fresh) return;
+    let n = 0;
+    for (const w of r.fresh) { await store.put('workouts', w); n++; }
+    S.csvText = '';
+    ui.closeSheet();
+    await ui.loadAll();
+    ui.render();
+    ui.toast('다른 앱 기록 ' + n + '일을 가져왔다');
+  }
   async function act(a, el, ds) {
     if (a === 'myset') {
       const k = ds.k, v = ds.v;
@@ -102,6 +163,8 @@
     if (a === 'myrtdel') { S.routines = S.routines.filter((r) => r.id !== ds.id); await store.setSetting('routines', S.routines); ui.render(); return true; }
     if (a === 'myexdel') { S.myEx.splice(+ds.i, 1); await store.setSetting('myEx', S.myEx); ui.render(); return true; }
     if (a === 'mybackup') { await exportBackup(); return true; }
+    if (a === 'mycsvunit') { const r = csvRead(S.csvText || '', ds.v); if (!r.error) ui.openSheet('mycsv', r); return true; }
+    if (a === 'mycsvgo') { await csvImport(); return true; }
     if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
     if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
     if (a === 'myprivacy') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(PRIVACY_URL); return true; } return false; }
@@ -110,6 +173,7 @@
     return false;
   }
   async function change(el) {
+    if (el.dataset && el.dataset.my === 'csv') { const f = el.files && el.files[0]; if (f) await csvOpen(f); el.value = ''; return true; }
     if (el.dataset && el.dataset.my === 'file') { const f = el.files && el.files[0]; if (f) await importBackup(f); el.value = ''; return true; }
     return false;
   }
@@ -130,5 +194,5 @@
     h += '<div class="stack"><button class="btn danger" data-act="mywipego">모두 지운다</button><button class="btn sub" data-act="mybackup">먼저 백업 파일 내보내기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
     return h;
   }
-  WM.mods.my = { html, act, change, init, sheets: { mywipe: wipeSheetHtml } };
+  WM.mods.my = { html, act, change, init, sheets: { mywipe: wipeSheetHtml, mycsv: csvSheetHtml }, CSV_INPUT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

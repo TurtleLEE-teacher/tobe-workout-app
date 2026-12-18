@@ -14,11 +14,11 @@
     // 가슴
     ['벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'bench press'],
     ['벤치 프레스 (덤벨)', '가슴', '덤벨', 'w', 'dumbbell bench press'],
-    ['벤치 프레스 (스미스 머신)', '가슴', '스미스', 'w', 'smith bench'],
-    ['인클라인 벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'incline bench'],
-    ['인클라인 벤치 프레스 (덤벨)', '가슴', '덤벨', 'w', 'incline dumbbell'],
-    ['인클라인 벤치 프레스 (스미스 머신)', '가슴', '스미스', 'w', 'incline smith'],
-    ['디클라인 벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'decline bench'],
+    ['벤치 프레스 (스미스 머신)', '가슴', '스미스', 'w', 'smith machine bench press'],
+    ['인클라인 벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'incline bench press'],
+    ['인클라인 벤치 프레스 (덤벨)', '가슴', '덤벨', 'w', 'incline dumbbell bench press'],
+    ['인클라인 벤치 프레스 (스미스 머신)', '가슴', '스미스', 'w', 'incline smith bench press'],
+    ['디클라인 벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'decline bench press'],
     ['체스트 프레스 (머신)', '가슴', '머신', 'w', 'chest press'],
     ['인클라인 체스트 프레스 (머신)', '가슴', '머신', 'w', 'incline chest press'],
     ['아이소 래터럴 디클라인 프레스 (머신)', '가슴', '머신', 'w', 'iso lateral decline press'],
@@ -27,7 +27,7 @@
     ['케이블 플라이 크로스오버', '가슴', '케이블', 'w', 'cable crossover fly'],
     ['플라이 (덤벨)', '가슴', '덤벨', 'w', 'dumbbell fly'],
     ['인클라인 플라이 (덤벨)', '가슴', '덤벨', 'w', 'incline fly'],
-    ['딥스', '가슴', '맨몸', 'b', 'dips'],
+    ['딥스', '가슴', '맨몸', 'b', 'dips chest dip'],
     ['푸시업', '가슴', '맨몸', 'b', 'push up pushup'],
     ['인클라인 푸시업', '가슴', '맨몸', 'b', 'incline push up'],
     ['체스트 프레스 (밴드)', '가슴', '밴드', 'w', 'band chest press'],
@@ -41,7 +41,7 @@
     ['원암 랫 풀다운 (케이블)', '등', '케이블', 'w', 'single arm lat pulldown'],
     ['시티드 로우 (머신)', '등', '머신', 'w', 'seated row'],
     ['시티드 케이블 로우', '등', '케이블', 'w', 'seated cable row'],
-    ['벤트오버 로우 (바벨)', '등', '바벨', 'w', 'barbell row'],
+    ['벤트오버 로우 (바벨)', '등', '바벨', 'w', 'barbell bent over row'],
     ['원암 로우 (덤벨)', '등', '덤벨', 'w', 'dumbbell row'],
     ['T바 로우', '등', '바벨', 'w', 't bar row'],
     ['아이소 래터럴 로우 (머신)', '등', '머신', 'w', 'iso lateral row'],
@@ -93,14 +93,14 @@
     ['레터럴 레이즈 (케이블)', '어깨', '케이블', 'w', 'cable lateral raise'],
     ['프론트 레이즈 (덤벨)', '어깨', '덤벨', 'w', 'front raise'],
     ['케이블 Y 레이즈', '어깨', '케이블', 'w', 'y raise'],
-    ['리버스 펙덱 플라이 (머신)', '후면어깨', '머신', 'w', 'reverse pec deck rear delt'],
+    ['리버스 펙덱 플라이 (머신)', '후면어깨', '머신', 'w', 'reverse pec deck rear delt fly'],
     ['페이스풀 (케이블)', '후면어깨', '케이블', 'w', 'face pull'],
     ['리어 델트 레이즈 (덤벨)', '후면어깨', '덤벨', 'w', 'rear delt raise'],
     ['리어 델트 플라이 (케이블)', '후면어깨', '케이블', 'w', 'rear delt fly cable'],
     // 팔
     ['바벨 컬', '팔', '바벨', 'w', 'barbell curl biceps'],
     ['EZ바 컬', '팔', '바벨', 'w', 'ez bar curl'],
-    ['덤벨 컬', '팔', '덤벨', 'w', 'dumbbell curl'],
+    ['덤벨 컬', '팔', '덤벨', 'w', 'dumbbell curl bicep'],
     ['해머 컬 (덤벨)', '팔', '덤벨', 'w', 'hammer curl'],
     ['프리처 컬 (머신)', '팔', '머신', 'w', 'preacher curl'],
     ['케이블 컬', '팔', '케이블', 'w', 'cable curl'],
@@ -128,14 +128,14 @@
     ['플랭크', '복근', '맨몸', 't', 'plank'],
     ['사이드 플랭크', '복근', '맨몸', 't', 'side plank'],
     // 유산소
-    ['러닝 (트레드밀)', '유산소', '기타', 'c', 'treadmill run'],
+    ['러닝 (트레드밀)', '유산소', '기타', 'c', 'treadmill run running'],
     ['야외 러닝', '유산소', '기타', 'c', 'outdoor run'],
-    ['걷기', '유산소', '기타', 'c', 'walk'],
+    ['걷기', '유산소', '기타', 'c', 'walk walking'],
     ['인클라인 걷기 (트레드밀)', '유산소', '기타', 'c', 'incline walk'],
-    ['사이클 (실내)', '유산소', '기타', 'c', 'bike cycle'],
-    ['천국의 계단', '유산소', '기타', 'c', 'stair climber stairmaster'],
+    ['사이클 (실내)', '유산소', '기타', 'c', 'bike cycle cycling'],
+    ['천국의 계단', '유산소', '기타', 'c', 'stair climber stairmaster stair machine'],
     ['로잉 머신', '유산소', '기타', 'c', 'rowing machine erg'],
-    ['일립티컬', '유산소', '기타', 'c', 'elliptical'],
+    ['일립티컬', '유산소', '기타', 'c', 'elliptical trainer'],
     ['줄넘기', '유산소', '기타', 'c', 'jump rope'],
     ['수영', '유산소', '기타', 'c', 'swim'],
   ];
@@ -152,5 +152,44 @@
     if (!k) return (list || LIST).slice();
     return (list || LIST).filter((e) => norm(e.n).includes(k) || norm(e.k).includes(k) || norm(e.q) === k);
   }
-  return { LIST, PARTS, TABS, tabOf, find, search, norm };
+  // 다른 앱의 영어 이름(예: Bench Press (Dumbbell))을 사전의 한국어 이름으로 바꾼다. 못 찾으면 null
+  const EQ_EN = [[/smith/i, '스미스'], [/barbell|ez ?bar|trap bar/i, '바벨'], [/dumbbell|kettlebell/i, '덤벨'], [/cable/i, '케이블'], [/machine|lever|plate|hammer strength/i, '머신'], [/band/i, '밴드'], [/bodyweight|weighted|assisted/i, '맨몸']];
+  const en = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  // 앞에 붙는 말이 한쪽에만 있으면 다른 종목이다(Incline Bench Press 와 벤치 프레스)
+  const MODS = [['incline', /인클라인/], ['decline', /디클라인/], ['seated', /시티드/], ['lying', /라잉/], ['romanian', /루마니안/], ['front', /프론트/], ['reverse', /리버스/], ['sumo', /스모/], ['hack', /핵/], ['bulgarian', /불가리안/], ['rear', /리어|리버스/], ['hammer', /해머/], ['high', /하이/], ['assisted', /어시스트/], ['walk', /걷기/]];
+  function fromEnglish(name) {
+    const s = String(name || '').trim();
+    if (!/[a-z]/i.test(s) || /[가-힣]/.test(s)) return null;
+    const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(s);
+    const base = m ? m[1] : s, eqTxt = m ? m[2] : '';
+    let eq = '';
+    for (const [re, q] of EQ_EN) if (re.test(eqTxt)) { eq = q; break; }
+    const nb = en(base), full = en(base + ' ' + eqTxt);
+    if (nb.length < 3) return null;
+    let best = null, bs = 0;
+    for (const e of LIST) {
+      const words = String(e.k || '').toLowerCase().split(/\s+/).map(en).filter((w) => w.length >= 2);
+      if (!words.length) continue;
+      const mark = new Array(nb.length).fill(false);
+      let miss = 0;
+      for (const w of words) {
+        const forms = w.length > 4 && /s$/.test(w) ? [w, w.slice(0, -1)] : [w];
+        let hit = false;
+        for (const f of forms) {
+          const i = nb.indexOf(f);
+          if (i >= 0) { for (let j = i; j < i + f.length; j++) mark[j] = true; hit = true; break; }
+          if (full.includes(f)) { hit = true; break; }
+        }
+        if (!hit) miss += w.length;
+      }
+      const cover = mark.filter(Boolean).length / nb.length;
+      if (cover < 0.6) continue;
+      let sc = 100 * cover - miss * 0.5;
+      if (eq) { if (e.q === eq) sc += 30; else if (e.q !== '기타' && e.q !== '맨몸') sc -= 30; }
+      for (const [w, re] of MODS) if (full.includes(w) !== re.test(e.n)) sc -= 40;
+      if (sc > bs) { bs = sc; best = e; }
+    }
+    return best && bs >= 60 ? best.n : null;
+  }
+  return { LIST, PARTS, TABS, tabOf, find, search, norm, fromEnglish };
 });

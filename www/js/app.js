@@ -212,7 +212,9 @@
       const exs = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets));
       const sets = exs.reduce((a, e) => a + e.sets.filter((s) => s.reps > 0).length, 0);
       const vol = exs.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.kg || 0) * (s.reps || 0), 0), 0);
-      h += '<button class="rw" data-act="gocal" data-date="' + esc(w.date) + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="rw-n">' + esc(exs.slice(0, 3).map((e) => e.name).join(', ') + (exs.length > 3 ? ' 외 ' + (exs.length - 3) : '')) + '</div><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div></div></button>';
+      // 종목마다 세트(kg×횟수) 한 줄. 4종목까지 보이고 나머지는 「외 N종목」
+      const lines = exs.slice(0, 4).map((e) => '<div class="rw-x"><b>' + esc(e.name) + '</b> <span class="muted num">' + esc(setsLine(e.sets)) + '</span></div>').join('') + (exs.length > 4 ? '<div class="rw-x muted">외 ' + (exs.length - 4) + '종목</div>' : '');
+      h += '<button class="rw top" data-act="gocal" data-date="' + esc(w.date) + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div>' + lines + '</div></button>';
     }
     return h + '</div>';
   }
@@ -226,7 +228,7 @@
     for (const d of diffs) h += '<div class="card soft"><div class="between"><span class="small">' + esc(mdLabel(d.date)) + ' 기록이 노션과 다르다</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="opendiff" data-date="' + esc(d.date) + '">대조하기</button></div></div>';
     const draft = S.rec && S.rec.exs && S.rec.exs.length;
     if (draft) h += '<div class="card soft"><div class="between"><span class="small">기록하던 운동이 있다(' + S.rec.exs.length + '종목)</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="tab" data-v="rec">이어서</button></div></div>';
-    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이다.' : '아직 기록이 없다. 아래 가운데 + 버튼으로 오늘 운동을 기록한다. 세트를 채울수록 이번 주 점수가 오르고, 두 주 평균으로 캐릭터가 자란다.') + '</p>' + (S.syncing ? '' : '<button class="btn sub sm" style="margin-top:12px" data-act="tab" data-v="my">캐릭터와 목표 고르기</button>') + '</div>';
+    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이다.' : '아직 기록이 없다. 아래 가운데 + 버튼으로 오늘 운동을 기록한다. 세트를 채울수록 이번 주 점수가 오르고, 두 주 평균으로 캐릭터가 자란다.') + '</p>' + (S.syncing ? '' : '<button class="btn sub sm" style="margin-top:12px" data-act="tab" data-v="my">캐릭터와 목표 고르기</button><label class="btn gray sm" role="button" style="margin-top:8px">다른 앱 기록 파일 가져오기 (CSV)<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden></label><p class="xs muted" style="margin:8px 0 0">Hevy, Strong 같은 앱을 쓰던 사람은 내보낸 CSV 파일로 지난 기록을 한 번에 옮긴다.</p>') + '</div>';
     h += heroHtml(w, today);
     h += partsCardHtml(w);
     h += recentHtml();

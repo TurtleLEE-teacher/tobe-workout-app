@@ -534,6 +534,120 @@
     return out.join('\n');
   }
 
+  // ---------- 다른 앱 기록 파일(CSV) ----------
+  // Hevy, Strong, FitNotes 가 내보낸 파일과 「날짜, 종목, 무게, 횟수」 머리글이 있는 표를 읽는다. 한 줄이 한 세트다.
+  function parseCsv(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    const first = text.split(/\r?\n/, 1)[0] || '';
+    const cnt = (ch) => first.split(ch).length - 1;
+    const sep = cnt(';') > cnt(',') ? ';' : cnt('\t') > cnt(',') ? '\t' : ',';
+    const rows = [];
+    let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+        else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); cell = '';
+        if (row.some((x) => x.trim() !== '')) rows.push(row);
+        row = [];
+      } else cell += c;
+    }
+    row.push(cell);
+    if (row.some((x) => x.trim() !== '')) rows.push(row);
+    return rows;
+  }
+  const CSV_COLS = [
+    ['date', ['start time', 'date', 'workout date', '날짜', '일자', '운동 날짜']],
+    ['exercise', ['exercise title', 'exercise name', 'exercise', '종목', '종목 이름', '운동', '운동 이름']],
+    ['title', ['title', 'workout name', '제목', '루틴']],
+    ['kg', ['weight kg', 'weight kgs', '무게 kg', '중량 kg']],
+    ['lb', ['weight lbs', 'weight lb']],
+    ['weight', ['weight', '무게', '중량']],
+    ['wunit', ['weight unit', 'unit', '단위']],
+    ['reps', ['reps', 'repetitions', '횟수', '반복']],
+    ['stype', ['set type']],
+    ['sorder', ['set order', '세트 종류']],
+    ['dkm', ['distance km']],
+    ['dmi', ['distance miles', 'distance mi']],
+    ['dist', ['distance', '거리', '거리 km']],
+    ['dunit', ['distance unit']],
+    ['sec', ['duration seconds', 'seconds', '초']],
+    ['dur', ['time', '시간']],
+    ['xnote', ['exercise notes', 'notes', 'comment', '메모']],
+    ['wnote', ['description', 'workout notes']],
+  ];
+  const csvHead = (h) => String(h || '').toLowerCase().replace(/[^a-z0-9가-힣]+/g, ' ').trim();
+  function csvDate(v) {
+    v = String(v || '').trim();
+    let m = /(20\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}))?/.exec(v);
+    if (m) return { date: m[1] + '-' + pad2(+m[2]) + '-' + pad2(+m[3]), time: m[4] ? pad2(+m[4]) + ':' + m[5] : '' };
+    const d = parseHevyDate(v);
+    return d && d.date ? { date: d.date, time: d.time || '' } : null;
+  }
+  // opts.unit: 'kg' | 'lb'. 단위를 적지 않은 파일(Strong)의 무게를 어떻게 읽을지
+  function csvWorkouts(text, opts) {
+    opts = opts || {};
+    const rows = parseCsv(text);
+    if (rows.length < 2) return { error: '읽을 줄이 없다' };
+    const heads = rows[0].map(csvHead);
+    const col = {};
+    for (const [key, names] of CSV_COLS) {
+      const i = heads.findIndex((h, j) => names.includes(h) && !Object.values(col).includes(j));
+      if (i >= 0) col[key] = i;
+    }
+    if (col.date === undefined || col.exercise === undefined) return { error: '날짜와 종목 머리글을 찾지 못했다' };
+    const app = col.stype !== undefined && heads.includes('exercise title') ? 'Hevy' : col.sorder !== undefined && heads.includes('workout name') ? 'Strong' : heads.includes('category') ? 'FitNotes' : '표';
+    const unitKnown = col.kg !== undefined || col.lb !== undefined || col.wunit !== undefined;
+    const days = new Map();
+    let sets = 0, bad = 0;
+    const get = (r, k) => (col[k] === undefined ? '' : String(r[col[k]] == null ? '' : r[col[k]]).trim());
+    const num = (s) => { if (s === '') return null; const n = toNum(s); return isFinite(n) ? n : null; };
+    for (const r of rows.slice(1)) {
+      const order = get(r, 'sorder');
+      if (/rest/i.test(order)) continue;
+      const d = csvDate(get(r, 'date'));
+      const name = get(r, 'exercise');
+      if (!d || !name) { bad++; continue; }
+      let kg = num(get(r, 'kg'));
+      if (kg === null && col.lb !== undefined) { const lb = num(get(r, 'lb')); kg = lb === null ? null : round1(lb * LB); }
+      if (kg === null && col.weight !== undefined) {
+        const w = num(get(r, 'weight'));
+        const u = get(r, 'wunit').toLowerCase();
+        kg = w === null ? null : (/lb/.test(u) || (!u && opts.unit === 'lb')) ? round1(w * LB) : w;
+      }
+      const reps = num(get(r, 'reps'));
+      let km = num(get(r, 'dkm'));
+      if (km === null && col.dmi !== undefined) { const mi = num(get(r, 'dmi')); km = mi === null ? null : Math.round(mi * 1609.344) / 1000; }
+      if (km === null && col.dist !== undefined) {
+        const v = num(get(r, 'dist')), u = get(r, 'dunit').toLowerCase();
+        km = v === null ? null : /^m$|meter|미터/.test(u) ? v / 1000 : /mi/.test(u) ? Math.round(v * 1609.344) / 1000 : v;
+      }
+      let sec = num(get(r, 'sec'));
+      if (sec === null && get(r, 'dur')) sec = parseDuration(get(r, 'dur'));
+      if (!(reps > 0) && !(sec > 0) && !(km > 0)) continue;
+      const st = (get(r, 'stype') + ' ' + order).toLowerCase();
+      const type = /warm|^w\b|\bw$/.test(st) ? 'w' : /drop|^d\b|\bd$/.test(st) ? 'd' : /fail|^f\b|\bf$/.test(st) ? 'f' : 'n';
+      if (!days.has(d.date)) days.set(d.date, { date: d.date, time: d.time, title: get(r, 'title'), note: '', hevyUrl: '', exercises: [], cardio: null, futsal: false, source: 'csv', from: app });
+      const w = days.get(d.date);
+      if (d.time && (!w.time || d.time < w.time)) w.time = d.time;
+      const wn = get(r, 'wnote');
+      if (wn && !w.note.split('\n').includes(wn)) w.note = w.note ? w.note + '\n' + wn : wn;
+      let ex = w.exercises.find((e) => e.name === name);
+      if (!ex) { ex = { name, note: '', sets: [] }; w.exercises.push(ex); }
+      const xn = get(r, 'xnote');
+      if (xn && !ex.note.includes(xn)) ex.note = ex.note ? ex.note + ' ' + xn : xn;
+      ex.sets.push({ kg: kg > 0 ? kg : null, reps: reps > 0 ? Math.round(reps) : null, sec: sec > 0 ? Math.round(sec) : null, km: km > 0 ? km : null, type });
+      sets++;
+    }
+    const workouts = [...days.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return { app, unitKnown, workouts, sets, bad, first: workouts.length ? workouts[0].date : '', last: workouts.length ? workouts[workouts.length - 1].date : '' };
+  }
+
   // 노션 「세부 기록」에서 화면에 보일 메모만 고른다.
   // 앱이 쓴 글이면 ◦ 줄(메모)만, 근력 날은 종목 줄과 원본 링크를 빼고, 유산소, 풋살 날은 글을 그대로 둔다.
   // 기록 규칙 설명(디렉터 명시, 규칙에 따라 비움 같은 말)은 뺀다.
@@ -884,7 +998,7 @@
   }
 
   return {
-    VERSION: '0.2.0', PART_LIST, noteFromDetail,
+    VERSION: '0.2.0', PART_LIST, noteFromDetail, parseCsv, csvWorkouts,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,

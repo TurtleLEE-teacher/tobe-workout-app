@@ -230,6 +230,7 @@
     h += extrasCardHtml();
     if (R.futsal || R.km || R.min || R.steps) h += saveBarHtml();
     h += '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">다른 앱 기록 붙여넣기</button></div>';
+    h += '<div style="text-align:center;margin-top:8px"><label class="link" role="button">다른 앱 기록 파일 가져오기 (CSV)<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden></label></div>';
     return h;
   }
   function extrasCardHtml() {
