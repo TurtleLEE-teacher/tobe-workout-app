@@ -5,7 +5,7 @@
   --line: #e5e8eb; --line2: #f2f4f6; --bg: #fbf6ea; --card: #ffffff;
   --good: #10b26c; --mid: #ffaa00; --bad: #f04452;
   --r: 20px; --r2: 14px; --r3: 8px; --sh: 0 2px 10px rgba(25, 31, 40, .05);
-  --nav-h: 64px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+  --nav-h: 64px; --safe-b: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); --safe-t: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
