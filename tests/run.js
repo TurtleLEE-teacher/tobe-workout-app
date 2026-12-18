@@ -496,6 +496,8 @@ test('공개 파일에 실제 DB ID 와 토큰 없음', () => {
   const pre = [['37b1', '085c'], ['c3aa', '4395'], ['5e7b', '88b5']].map((a) => a.join(''));
   const re = new RegExp('(' + pre.join('|') + ')', 'i');
   const tok = /(secret_[A-Za-z0-9]{20,}|ntn_[A-Za-z0-9]{20,}|Bearer [A-Za-z0-9_-]{30,})/;
+  // 웹에 게시한 노션 템플릿 페이지 ID 는 공개가 목적이라 허용한다
+  const PUBLIC_IDS = ['a22e6a3263da4504b768d5a08cf7daa2'];
   const hex32 = /\b[0-9a-f]{32}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
   const bad = [];
   for (const f of repoFiles()) {
@@ -503,7 +505,7 @@ test('공개 파일에 실제 DB ID 와 토큰 없음', () => {
     const rel = path.relative(root, f);
     if (re.test(s)) bad.push(rel + ': 실제 DB ID 앞자리');
     if (tok.test(s)) bad.push(rel + ': 토큰 모양');
-    for (const m of s.match(hex32) || []) if (!/^0{20}/.test(m)) bad.push(rel + ': ID 모양 ' + m.slice(0, 6));
+    for (const m of s.match(hex32) || []) if (!/^0{20}/.test(m) && !PUBLIC_IDS.includes(m.toLowerCase().replace(/-/g, ''))) bad.push(rel + ': ID 모양 ' + m.slice(0, 6));
   }
   eq(bad, []);
 });
