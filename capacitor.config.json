@@ -1,0 +1,16 @@
+{
+  "appId": "kr.turtlelee.tobeworkout",
+  "appName": "운동멱살",
+  "webDir": "www",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "LIGHT",
+      "initialViewportFitValueHint": "cover"
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_rest",
+      "iconColor": "#2F6BFF"
+    }
+  }
+}

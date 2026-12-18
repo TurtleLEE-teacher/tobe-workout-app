@@ -1,0 +1,22 @@
+{
+  "name": "tobe-workout-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "운동멱살: 세트를 체크하면 주간 100점 점수로 캐릭터가 자라는 운동 기록 앱 (웹판, 안드로이드 Capacitor)",
+  "scripts": {
+    "test": "node tests/run.js",
+    "build": "node tools/build.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.5.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/core": "^8.5.3",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/share": "^8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.5.3"
+  }
+}
