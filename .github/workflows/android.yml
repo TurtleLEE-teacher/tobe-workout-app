@@ -1,0 +1,124 @@
+name: 안드로이드 빌드
+
+# 앱에 들어가는 파일이 바뀐 push 와 수동 실행(Run workflow)에서만 돈다.
+# 결과: 릴리스 app-latest 에 AAB(Play Console 업로드용)와 APK(폰 확인용)를 올린다.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'www/**'
+      - 'tools/prep-app.js'
+      - 'tools/patch-android.js'
+      - 'tools/make-icons.js'
+      - 'tools/icon_full.png'
+      - 'tools/icon_fg.png'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Gradle, npm 캐시
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.npm
+          key: android-${{ runner.os }}-${{ hashFiles('package.json', 'capacitor.config.json') }}
+          restore-keys: android-${{ runner.os }}-
+
+      - name: 단위 시험
+        run: node tests/run.js
+
+      # 업로드 키: 저장소에는 암호화한 파일(keystore/upload.p12.enc)만 둔다. 암호는 저장소 비밀값 UPLOAD_KEY_PASS 에만 있다.
+      # 처음 한 번은 키를 만들어 암호화해 올린다. 이 단계는 화면 파일을 고치기 전에 돌아야 git push 가 깨끗하다.
+      - name: 서명 키 준비
+        env:
+          UPLOAD_KEY_PASS: ${{ secrets.UPLOAD_KEY_PASS }}
+        run: |
+          if [ -z "$UPLOAD_KEY_PASS" ]; then echo "::error::저장소 비밀값 UPLOAD_KEY_PASS 가 없다"; exit 1; fi
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git pull --rebase origin main || true
+          if [ ! -f keystore/upload.p12.enc ]; then
+            mkdir -p keystore
+            keytool -genkeypair -keystore upload.p12 -storetype PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10000 -storepass "$UPLOAD_KEY_PASS" -dname "CN=TurtleLEE, O=Workout Grip, C=KR"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in upload.p12 -out keystore/upload.p12.enc -pass env:UPLOAD_KEY_PASS
+            git add keystore/upload.p12.enc
+            git commit -m "스토어 업로드 키 (암호화 보관) [skip ci]"
+            git push
+          else
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore/upload.p12.enc -out upload.p12 -pass env:UPLOAD_KEY_PASS
+          fi
+          keytool -list -v -keystore upload.p12 -storetype PKCS12 -storepass "$UPLOAD_KEY_PASS" | grep -E 'SHA1:|SHA256:'
+
+      - name: 패키지 설치
+        run: npm install --no-audit --no-fund
+
+      - name: 앱 화면 준비 (글꼴을 앱 안에)
+        run: node tools/prep-app.js
+
+      - name: 안드로이드 프로젝트 만들기
+        run: |
+          npx cap add android
+          node tools/patch-android.js ${{ github.run_number }}
+          grep -n 'uses-permission' android/app/src/main/AndroidManifest.xml
+          grep -nE 'versionCode|versionName|minSdk|targetSdk' android/app/build.gradle android/variables.gradle || true
+
+      - name: 앱 아이콘 만들기
+        run: |
+          npm install --no-save --no-audit --no-fund sharp@0.33.5
+          node tools/make-icons.js
+
+      - name: 화면 파일 넣기
+        run: npx cap sync android
+
+      - name: APK, AAB 빌드
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease bundleRelease --no-daemon --build-cache --stacktrace
+
+      - name: 서명
+        env:
+          UPLOAD_KEY_PASS: ${{ secrets.UPLOAD_KEY_PASS }}
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$ANDROID_HOME/build-tools/$BT/apksigner" sign --ks upload.p12 --ks-type PKCS12 --ks-pass env:UPLOAD_KEY_PASS --out workout-mugsal.apk aligned.apk
+          jarsigner -keystore upload.p12 -storetype PKCS12 -storepass "$UPLOAD_KEY_PASS" -sigalg SHA256withRSA -digestalg SHA-256 -signedjar workout-mugsal.aab android/app/build/outputs/bundle/release/app-release.aab upload
+          rm -f upload.p12 aligned.apk
+          ls -la workout-mugsal.apk workout-mugsal.aab
+
+      - name: 릴리스에 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete app-latest -y --cleanup-tag || true
+          gh release create app-latest workout-mugsal.aab workout-mugsal.apk --prerelease --title "운동멱살 최신 빌드 ${{ github.run_number }} (1.0.${{ github.run_number }})" --notes "커밋 ${GITHUB_SHA::7}. AAB 는 Play Console 업로드용. APK 는 폰 확인용이며 Play 에서 받은 앱과 서명이 달라 덮어 설치가 안 된다."
+
+      - name: 키 파일 지우기
+        if: always()
+        run: rm -f upload.p12
