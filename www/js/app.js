@@ -40,7 +40,7 @@
   };
   const LEVELS = ['비실이', '말랑이', '보통이', '탄탄이', '근육이', '몸짱'];
   // 캐릭터 그림: img/char/{성별}{등급}{옷}.webp. 아직 없는 묶음은 남자 기본 티로 보인다
-  const CHAR_READY = { mt: true };
+  const CHAR_READY = { mt: true, mw: true, ft: true, fw: true }; // 24장 모두 있음(2026-12-18)
   const charSrc = (lv) => { const k = S.prof.sex + S.prof.costume; const [s, c] = CHAR_READY[k] ? [S.prof.sex, S.prof.costume] : ['m', 't']; return 'img/char/' + s + lv + c + '.webp'; };
   // 점수 신호등(식단멱살과 같다): 90 초록, 80 연두, 70 노랑, 60 주황, 60 미만 빨강
   const signal = (v) => (v >= 90 ? 'good' : v >= 80 ? 'lgood' : v >= 70 ? 'mid' : v >= 60 ? 'orng' : 'bad');
@@ -226,7 +226,7 @@
     for (const d of diffs) h += '<div class="card soft"><div class="between"><span class="small">' + esc(mdLabel(d.date)) + ' 기록이 노션과 다르다</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="opendiff" data-date="' + esc(d.date) + '">대조하기</button></div></div>';
     const draft = S.rec && S.rec.exs && S.rec.exs.length;
     if (draft) h += '<div class="card soft"><div class="between"><span class="small">기록하던 운동이 있다(' + S.rec.exs.length + '종목)</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="tab" data-v="rec">이어서</button></div></div>';
-    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이다.' : '아직 기록이 없다. 아래 가운데 + 버튼으로 오늘 운동을 기록한다.') + '</p></div>';
+    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이다.' : '아직 기록이 없다. 아래 가운데 + 버튼으로 오늘 운동을 기록한다. 세트를 채울수록 이번 주 점수가 오르고, 두 주 평균으로 캐릭터가 자란다.') + '</p>' + (S.syncing ? '' : '<button class="btn sub sm" style="margin-top:12px" data-act="tab" data-v="my">캐릭터와 목표 고르기</button>') + '</div>';
     h += heroHtml(w, today);
     h += partsCardHtml(w);
     h += recentHtml();
@@ -260,6 +260,7 @@
   const CW = 340;
   const mmdd = (d) => (+d.slice(5, 7)) + '/' + (+d.slice(8, 10));
   function reportHtml() {
+    if (!S.workouts.length) return '<div class="top"><h1>리포트</h1></div><div class="card"><h2>아직 볼 것이 없다</h2><p class="small muted" style="margin:0 0 16px">운동을 기록하면 이번 주 점수, 주간 점수 추이, 목표 부위 세트, 출석 12주, 추정 1RM 이 여기에 쌓인다.</p><button class="btn" data-act="tab" data-v="rec">첫 운동 기록하기</button></div>';
     const monday = core.mondayOf(core.todayKST());
     const rows = [];
     for (let i = 0; i < 8; i++) {
@@ -268,11 +269,50 @@
     }
     const goals = S.prof.parts;
     const cell = (v, p) => '<td class="num ' + (goals.includes(p) ? (v < S.prof.sets * 0.3 ? 'low' : v >= S.prof.sets ? 'full' : '') : '') + '">' + v + '</td>';
-    let h = '<div class="top"><h1>리포트</h1></div>' + scoreChartHtml() + setsChartHtml(rows.slice().reverse()) + e1rmChartHtml() + prListHtml();
-    h += '<div class="card"><h2>부위별 본세트 표</h2><table class="tbl"><thead><tr><th>주(월요일)</th>' + core.SIX.map((p) => '<th>' + p + '</th>').join('') + '</tr></thead><tbody>';
+    let h = '<div class="top"><h1>리포트</h1></div>' + donutHtml() + scoreChartHtml() + setsChartHtml(rows.slice().reverse()) + heatmapHtml() + e1rmChartHtml() + prListHtml();
+    h += '<details class="card fold"><summary><h2>부위별 본세트 표 (8주)</h2></summary><table class="tbl"><thead><tr><th>주(월요일)</th>' + core.SIX.map((p) => '<th>' + p + '</th>').join('') + '</tr></thead><tbody>';
     for (const r of rows) h += '<tr><td class="num">' + esc(mmdd(r.m)) + '</td>' + core.SIX.map((p) => cell(r.g[p], p)).join('') + '</tr>';
-    h += '</tbody></table><p class="xs muted" style="margin:12px 0 0">본세트는 그 종목 그날 최고 무게의 90% 미만인 앞쪽 세트(워밍업)를 뺀 수다. 어깨는 후면어깨를 더한 값이다.</p></div>';
+    h += '</tbody></table><p class="xs muted" style="margin:12px 0 0">본세트는 그 종목 그날 최고 무게의 90% 미만인 앞쪽 세트(워밍업)를 뺀 수다. 어깨는 후면어깨를 더한 값이다.</p></details>';
     return h;
+  }
+  // 이번 주 점수 도넛: 항목 4개를 한 고리로. 누르면 점수 계산 시트
+  function donutHtml() {
+    const m = core.mondayOf(core.todayKST()), w = weekOf(m);
+    const items = [['부위 볼륨', w.vol, 60, 'b0'], ['꾸준함', w.cons, 20, 'b1'], ['성장', w.growth, 10, 'b3'], ['균형', w.bal, 10, 'b2']];
+    const R = 52, C = 2 * Math.PI * R;
+    let off = 0, s = '<svg class="donut" viewBox="0 0 140 140" role="img" aria-label="이번 주 점수 ' + w.total + '점"><circle cx="70" cy="70" r="' + R + '" class="dn-bg"/>';
+    for (const it of items) {
+      const len = (C * it[1]) / 100;
+      if (len > 0) s += '<circle cx="70" cy="70" r="' + R + '" class="dn ' + it[3] + '" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 70 70)"/>';
+      off += len;
+    }
+    s += '<text x="70" y="72" class="dn-t" text-anchor="middle">' + w.total + '</text><text x="70" y="94" class="dn-s" text-anchor="middle">이번 주</text></svg>';
+    const list = items.map((it) => '<div class="dn-row"><i class="' + it[3] + '"></i><span class="grow">' + it[0] + '</span><b class="num">' + it[1] + '</b><span class="small muted num">/ ' + it[2] + '</span></div>').join('');
+    return '<button class="card dn-card" data-act="score" data-m="' + m + '"><h2>이번 주 점수</h2><div class="dn-wrap">' + s + '<div class="dn-list">' + list + '</div></div><p class="xs muted" style="margin:8px 0 0">누르면 항목별 계산을 본다.</p></button>';
+  }
+  // 12주 출석 히트맵: 열은 주, 줄은 요일. 진할수록 본세트가 많다. 누르면 그 날 캘린더
+  function heatmapHtml() {
+    const today = core.todayKST(), thisMon = core.mondayOf(today), weeks = 12;
+    const byDate = {};
+    for (const w of S.workouts) if (w && w.date) byDate[w.date] = w;
+    const L = 24, T = 4, gw = (CW - L - 8) / weeks, cs = Math.min(22, gw - 4), rh = cs + 4, H = T + rh * 7 + 22;
+    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="최근 12주 출석">', days = 0;
+    ['월', '', '수', '', '금', '', '일'].forEach((t, r) => { if (t) s += '<text x="' + (L - 6) + '" y="' + (T + r * rh + cs / 2 + 4).toFixed(1) + '" class="lab" text-anchor="end">' + t + '</text>'; });
+    for (let c = 0; c < weeks; c++) {
+      const mon = core.addDays(thisMon, -7 * (weeks - 1 - c));
+      for (let r = 0; r < 7; r++) {
+        const d = core.addDays(mon, r); if (d > today) continue;
+        const w = byDate[d], kind = w ? dayKind(w) : '';
+        let lv = 'h0';
+        if (kind === 'lift') { const g = core.six(core.weekGauge([w], mon, partDict())); const n = core.SIX.reduce((a, p) => a + (g[p] || 0), 0); lv = n >= 20 ? 'h4' : n >= 10 ? 'h3' : 'h2'; days++; }
+        else if (kind === 'cardio') { lv = 'h1'; days++; }
+        s += '<rect x="' + (L + c * gw + (gw - cs) / 2).toFixed(1) + '" y="' + (T + r * rh).toFixed(1) + '" width="' + cs.toFixed(1) + '" height="' + cs.toFixed(1) + '" rx="4" class="' + lv + (d === today ? ' tdy' : '') + '" data-act="gocal" data-date="' + d + '"><title>' + esc(mdLabel(d)) + '</title></rect>';
+      }
+      if (c % 3 === 0 || c === weeks - 1) s += '<text x="' + (L + c * gw + gw / 2).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="middle">' + mmdd(mon) + '</text>';
+    }
+    s += '</svg>';
+    const avg = Math.round((days / weeks) * 10) / 10;
+    return '<div class="card"><div class="between"><h2 style="margin:0">출석 12주</h2><span class="small muted">운동한 날 <b class="num" style="color:var(--ink)">' + days + '일</b>, 주 평균 ' + avg + '일</span></div><div class="legend" style="margin-top:8px"><span><i class="h1"></i>유산소, 풋살</span><span><i class="h2"></i>1~9세트</span><span><i class="h3"></i>10~19</span><span><i class="h4"></i>20 이상</span></div>' + s + '</div>';
   }
   function scoreChartHtml() {
     const sc = history().slice(-12);

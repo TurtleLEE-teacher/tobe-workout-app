@@ -148,10 +148,27 @@
     el.hidden = !S.timer;
     doc.body.classList.toggle('timing', !!S.timer);
   }
+  // 안드로이드 앱(Capacitor)에서는 화면이 잠겨도 울리게 폰 알림을 예약한다. 웹판에는 이 플러그인이 없어 그냥 넘어간다
+  const LN_ID = 7001;
+  let lnReady = null;
+  function lnPlugin() { const C = root.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.LocalNotifications ? C.Plugins.LocalNotifications : null; }
+  async function lnPrep(LN) {
+    if (!lnReady) lnReady = (async () => {
+      try { const p = await LN.checkPermissions(); if (p.display !== 'granted') await LN.requestPermissions(); } catch (e) { /* 권한 없음 */ }
+      try { await LN.createChannel({ id: 'rest', name: '휴식 타이머', description: '휴식이 끝나면 알린다', importance: 5, vibration: true }); } catch (e) { /* 채널 없음 */ }
+    })();
+    return lnReady;
+  }
+  async function lnSchedule(end) {
+    const LN = lnPlugin(); if (!LN) return;
+    try { await lnPrep(LN); await LN.cancel({ notifications: [{ id: LN_ID }] }); await LN.schedule({ notifications: [{ id: LN_ID, title: '휴식 끝', body: '다음 세트를 할 차례다', channelId: 'rest', schedule: { at: new Date(end), allowWhileIdle: true } }] }); } catch (e) { /* 알림 못 함: 화면 타이머만 */ }
+  }
+  async function lnCancel() { const LN = lnPlugin(); if (!LN) return; try { await LN.cancel({ notifications: [{ id: LN_ID }] }); } catch (e) { /* 없음 */ } }
   function startTimer(sec) {
     if (!sec) return;
     try { audio = audio || new (root.AudioContext || root.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) { /* 소리 없음 */ }
     S.timer = { end: Date.now() + sec * 1000, total: sec };
+    lnSchedule(S.timer.end);
     renderTimer();
     clearInterval(tick);
     tick = setInterval(() => {
@@ -167,7 +184,7 @@
       if (b) b.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
     }, 250);
   }
-  function stopTimer() { S.timer = null; clearInterval(tick); renderTimer(); }
+  function stopTimer() { S.timer = null; clearInterval(tick); lnCancel(); renderTimer(); }
 
   // ---------- 그리기 ----------
   function setRowHtml(e, ei, s, si, prev, act) {
@@ -427,7 +444,7 @@
       for (const e of w.exercises) if (!core.isCardioExercise(e.name, e.sets) && e.sets.some((s) => s.reps > 0 || s.sec > 0)) addEx(e.name, Math.min(8, e.sets.length));
       saveDraft(); rerender(); return true;
     }
-    if (a === 'tmadd') { if (S.timer) { S.timer.end += +ds.v * 1000; if (S.timer.end < Date.now() + 1000) S.timer.end = Date.now() + 1000; renderTimer(); } return true; }
+    if (a === 'tmadd') { if (S.timer) { S.timer.end += +ds.v * 1000; if (S.timer.end < Date.now() + 1000) S.timer.end = Date.now() + 1000; lnSchedule(S.timer.end); renderTimer(); } return true; }
     if (a === 'tmstop') { stopTimer(); return true; }
     return false;
   }

@@ -7,6 +7,7 @@
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
   const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals'];
+  const PRIVACY_URL = (location.protocol === 'http:' || location.protocol === 'https:') && /workers\.dev$|localhost/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
 
   function seg(key, opts) {
     return '<div class="seg2">' + opts.map(([v, l]) => '<button class="' + (String(S.prof[key]) === String(v) ? 'on' : '') + '" data-act="myset" data-k="' + key + '" data-v="' + esc(v) + '">' + esc(l) + '</button>').join('') + '</div>';
@@ -36,9 +37,10 @@
     h += '<div class="card"><h2>데이터</h2><div class="stack"><button class="btn sub sm" data-act="mybackup">백업 파일 내보내기</button>';
     h += '<label class="btn gray sm" role="button">백업 파일 불러오기<input type="file" accept="application/json,.json" data-my="file" hidden></label>';
     h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button></div>';
-    h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p></div>';
-    // 개인 연결(노션): 접어 둔다
-    h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
+    h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p>';
+    h += '<div style="text-align:center;margin-top:8px"><button class="link" data-act="mywipe">모든 기록 지우기</button></div></div>';
+    // 개인 연결(노션): 개발자 본인용이라 연결돼 있거나, 앱 정보를 5번 눌렀을 때만 보인다
+    if (S.configured || S.devOpen) h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
     h += '<form id="cfgForm" autocomplete="on" style="margin-top:12px"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>';
     h += '<label class="field" style="margin-top:0"><span>앱 키' + (S.configured ? ' (저장돼 있다. 바꿀 때만 입력)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>';
     h += '<label class="field"><span>서버 주소 (같은 주소에서 열었으면 비운다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
@@ -47,7 +49,7 @@
     h += '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></details>';
     // 앱 정보
     const ver = (doc.querySelector('meta[name=app-build]') || {}).content || '';
-    h += '<div class="card soft"><div class="small muted">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div></div>';
+    h += '<div class="card soft"><div class="small muted" data-act="myver">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div><div class="small" style="margin-top:8px"><a class="link" href="' + PRIVACY_URL + '" target="_blank" rel="noopener">개인정보 처리방침</a></div></div>';
     return h;
   }
 
@@ -96,6 +98,9 @@
     if (a === 'myexdel') { S.myEx.splice(+ds.i, 1); await store.setSetting('myEx', S.myEx); ui.render(); return true; }
     if (a === 'mybackup') { await exportBackup(); return true; }
     if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
+    if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
+    if (a === 'mywipego') { await wipeAll(); return true; }
+    if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('개인 연결 설정을 열었다'); } return true; }
     return false;
   }
   async function change(el) {
@@ -103,5 +108,21 @@
     return false;
   }
   async function init() { S.lastBackup = await store.getSetting('lastBackup', ''); }
-  WM.mods.my = { html, act, change, init };
+  // 모든 기록 지우기: 폰 안 저장소를 모두 비우고 처음 화면으로 돌아간다. 노션으로 보낸 기록은 노션에 남는다
+  const STORES = ['workouts', 'aliases', 'parts', 'outbox', 'settings', 'compares'];
+  async function wipeAll() {
+    for (const s of STORES) await store.clear(s);
+    try { for (const k of Object.keys(localStorage)) if (k.indexOf('wm_') === 0) localStorage.removeItem(k); } catch (e) { /* 없음 */ }
+    ui.closeSheet();
+    ui.toast('모든 기록을 지웠다');
+    setTimeout(() => location.reload(), 600);
+  }
+  function wipeSheetHtml() {
+    let h = '<div class="panel"><div class="top"><h1>모든 기록 지우기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card">';
+    h += '<p class="small" style="margin-top:0">이 폰에 저장된 운동 ' + S.workouts.length + '일, 루틴, 내 종목, 목표 설정을 모두 지운다. 되돌릴 수 없다.</p>';
+    h += '<p class="small muted">' + (S.lastBackup ? '마지막 백업 파일: ' + esc(ui.mdLabel(S.lastBackup)) + '. ' : '아직 백업 파일을 내보낸 적이 없다. ') + '남겨 두려면 먼저 백업 파일을 내보낸다.' + (S.configured ? ' 노션으로 보낸 기록은 노션에 그대로 남는다.' : '') + '</p>';
+    h += '<div class="stack"><button class="btn danger" data-act="mywipego">모두 지운다</button><button class="btn sub" data-act="mybackup">먼저 백업 파일 내보내기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+    return h;
+  }
+  WM.mods.my = { html, act, change, init, sheets: { mywipe: wipeSheetHtml } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
