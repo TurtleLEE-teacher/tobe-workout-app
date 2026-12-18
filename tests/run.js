@@ -239,6 +239,17 @@ test('detailText: 모양과 가운뎃점 없음', () => {
   assert.ok(t.endsWith('• Hevy: https://hevy.com/workout/abc'));
   assert.ok(!t.includes('\u00b7'));
 });
+test('noteFromDetail: 유산소, 풋살 날은 글 그대로, 기록 규칙 말은 뺀다', () => {
+  eq(core.noteFromDetail('• 풋살 5,500보\n• 거리 약 4.0km (보폭 0.72m 기준 추정)\n• 발가락 통증으로 쉼', false), '풋살 5,500보\n거리 약 4.0km (보폭 0.72m 기준 추정)\n발가락 통증으로 쉼');
+  eq(core.noteFromDetail('풋살 7km (디렉터 명시 수치, 추정 아님)', false), '풋살 7km');
+  eq(core.noteFromDetail('', false), '');
+});
+test('noteFromDetail: 근력 날은 세트 줄, 출처, 볼륨 줄을 빼고 메모만, 앱이 쓴 글은 ◦ 줄만', () => {
+  eq(core.noteFromDetail('• 벤치프레스(바벨): 60kg × 5 / 5회 → 총 600 vol\n컨디션: 좋음\n• 원본: https://hevy.com/workout/abc', true), '컨디션: 좋음');
+  eq(core.noteFromDetail('[스쿼트]\n70×5, 70×5\n세션 총 Volume: 700\n출처: Hevy 2026-09-22', true), '');
+  const app = core.detailText({ note: '허리 조심', exercises: [mkEx('벤치프레스(바벨)', [set(60, 5), set(60, 5)])] });
+  eq(core.noteFromDetail(app, true), '허리 조심');
+});
 test('detailText 와 parseDetail 왕복', () => {
   const w = sampleWorkout();
   const got = core.parseDetail(core.detailText(w));
