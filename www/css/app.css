@@ -135,7 +135,7 @@ textarea.inp.short { min-height: 72px; }
 .chips { display: flex; gap: 8px; }
 .chip { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(255, 255, 255, .8); font-size: 13px; font-weight: 700; color: var(--ink2); }
 .stage { position: relative; height: 232px; margin-top: 8px; }
-.stage .arc { position: absolute; left: 50%; top: 4px; width: 300px; height: 190px; transform: translateX(-50%); }
+.stage .arc { position: absolute; left: 50%; top: 4px; width: 300px; height: 190px; transform: translateX(-50%); overflow: visible; }
 .arc-t, .arc-f { fill: none; stroke-width: 16; stroke-linecap: round; }
 .arc-t { stroke: rgba(255, 255, 255, .85); }
 .arc-f { stroke: var(--pri); }
@@ -225,7 +225,7 @@ button.rw { width: 100%; text-align: left; }
 .sc-row .fill { height: 100%; border-radius: var(--r3); background: var(--pri); }
 
 /* 기록 화면 */
-.dateinp { width: auto; min-height: 40px; }
+.dateinp { width: auto; min-width: 148px; min-height: 40px; }
 .recsum { padding: 0 20px 12px; }
 .card.exc { padding: 16px; }
 .exc .nm { font-size: 17px; font-weight: 800; }
