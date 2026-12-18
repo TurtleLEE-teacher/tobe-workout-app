@@ -1,0 +1,22 @@
+/* 운동멱살 native.js: 안드로이드 앱(Capacitor)에서만 쓰는 도우미. 웹판에서는 모두 그냥 넘어간다.
+ * 백업 파일 저장(파일 쓰기 + 공유 창), 뒤로 가기 버튼, 바깥 주소 열기 */
+(function (root) {
+  const WM = root.WM = root.WM || {};
+  const cap = () => root.Capacitor;
+  const isNative = () => { const C = cap(); return !!(C && C.isNativePlatform && C.isNativePlatform()); };
+  const plugin = (n) => (isNative() && cap().Plugins ? cap().Plugins[n] || null : null);
+
+  // 백업 파일: 앱 캐시에 쓰고 공유 창을 띄운다(드라이브, 내 파일, 메일 등으로 저장)
+  async function saveText(name, text) {
+    const FS = plugin('Filesystem'), SH = plugin('Share');
+    if (!FS || !SH) return false;
+    const r = await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+    try { await SH.share({ title: name, dialogTitle: '백업 파일 저장', files: [r.uri] }); } catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
+    return true;
+  }
+  function onBack(fn) { const A = plugin('App'); if (A) A.addListener('backButton', fn); }
+  function exit() { const A = plugin('App'); if (A) A.exitApp(); }
+  function openUrl(u) { const B = plugin('Browser'); if (B) return B.open({ url: u }); root.open(u, '_blank', 'noopener'); return null; }
+
+  WM.native = { isNative, saveText, onBack, exit, openUrl };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

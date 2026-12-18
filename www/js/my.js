@@ -7,7 +7,7 @@
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
   const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals'];
-  const PRIVACY_URL = (location.protocol === 'http:' || location.protocol === 'https:') && /workers\.dev$|localhost/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
+  const PRIVACY_URL = /workers\.dev$/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
 
   function seg(key, opts) {
     return '<div class="seg2">' + opts.map(([v, l]) => '<button class="' + (String(S.prof[key]) === String(v) ? 'on' : '') + '" data-act="myset" data-k="' + key + '" data-v="' + esc(v) + '">' + esc(l) + '</button>').join('') + '</div>';
@@ -49,7 +49,7 @@
     h += '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></details>';
     // 앱 정보
     const ver = (doc.querySelector('meta[name=app-build]') || {}).content || '';
-    h += '<div class="card soft"><div class="small muted" data-act="myver">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div><div class="small" style="margin-top:8px"><a class="link" href="' + PRIVACY_URL + '" target="_blank" rel="noopener">개인정보 처리방침</a></div></div>';
+    h += '<div class="card soft"><div class="small muted" data-act="myver">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div><div class="small" style="margin-top:8px"><a class="link" href="' + PRIVACY_URL + '" target="_blank" rel="noopener" data-act="myprivacy">개인정보 처리방침</a></div></div>';
     return h;
   }
 
@@ -57,12 +57,17 @@
   async function exportBackup() {
     const data = { app: 'workout-mugsal', ver: 1, at: new Date().toISOString(), workouts: await store.all('workouts'), settings: {}, parts: await store.dict('parts'), aliases: await store.dict('aliases') };
     for (const k of BACKUP_KEYS) data.settings[k] = await store.getSetting(k, null);
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    const a = doc.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = '운동멱살_백업_' + core.todayKST() + '.json';
-    doc.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    const fname = '운동멱살_백업_' + core.todayKST() + '.json';
+    if (WM.native && WM.native.isNative()) {
+      try { await WM.native.saveText(fname, JSON.stringify(data)); } catch (e) { ui.toast('백업 파일을 만들지 못했다: ' + e.message); return; }
+    } else {
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      const a = doc.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      doc.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
     S.lastBackup = core.todayKST();
     await store.setSetting('lastBackup', S.lastBackup);
     ui.toast('백업 파일을 내보냈다(운동 ' + data.workouts.length + '일)');
@@ -99,6 +104,7 @@
     if (a === 'mybackup') { await exportBackup(); return true; }
     if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
     if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
+    if (a === 'myprivacy') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(PRIVACY_URL); return true; } return false; }
     if (a === 'mywipego') { await wipeAll(); return true; }
     if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('개인 연결 설정을 열었다'); } return true; }
     return false;

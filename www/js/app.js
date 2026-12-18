@@ -745,6 +745,7 @@
     if (!el) return;
     if (el.closest('#sheet') && ev.target.id === 'sheet') return;
     const act = el.dataset.act, ds = el.dataset;
+    if (act === 'myprivacy' && WM.native && WM.native.isNative()) ev.preventDefault();
     try {
       if (act === 'tab') goTab(ds.v);
       else if (act === 'mode') { S.mode = ds.v; render(); }
@@ -765,6 +766,12 @@
   });
   // 시트 바깥(어두운 곳)을 누르면 닫는다
   doc.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'sheet') { S.sheet = null; S.sheetData = null; renderSheet(); } });
+  // 안드로이드 뒤로 가기: 시트 닫기 → 홈 → 앱 끝내기
+  if (WM.native) WM.native.onBack(() => {
+    if (S.sheet) { S.sheet = null; S.sheetData = null; renderSheet(); }
+    else if (S.tab !== 'home') goTab('home');
+    else WM.native.exit();
+  });
   doc.addEventListener('input', (ev) => {
     const el = ev.target, k = el.dataset && el.dataset.in;
     if (k === 'raw') { S.paste.raw = el.value; clearTimeout(parseTimer); parseTimer = setTimeout(() => { reparse(); renderPasteOut(); }, 250); }
