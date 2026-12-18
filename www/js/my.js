@@ -8,6 +8,7 @@
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
   const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince'];
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
+  const NOTION_TPL_URL = 'https://minsssul.notion.site/a22e6a3263da4504b768d5a08cf7daa2';
   const PRIVACY_URL = /workers\.dev$/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
 
   function seg(key, opts) {
@@ -41,6 +42,7 @@
     h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button>';
     h += '<button class="btn gray sm" data-act="mynotioncsv">노션용 CSV 내보내기</button></div>';
     h += '<p class="xs muted" style="margin:12px 0 0">Hevy, Strong, FitNotes 에서 내보낸 CSV 파일을 고르면 지난 기록이 한 번에 들어온다. 노션 템플릿에서 내보낸 CSV 와 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽는다. 노션용 CSV 는 노션 템플릿의 「운동 기록」 표에 「CSV 병합」으로 넣는다.</p>';
+    h += '<p class="xs" style="margin:8px 0 0"><a class="link" style="padding:0" href="' + NOTION_TPL_URL + '" target="_blank" rel="noopener" data-act="mynotiontpl">노션 템플릿 받기 (복제해서 내 노션에 두기)</a></p>';
     h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p>';
     if (S.notionCsvSince) h += '<p class="xs muted" style="margin:8px 0 0">노션용 CSV: ' + esc(ui.mdLabel(S.notionCsvSince)) + '까지 내보냈다. 다음에는 그 뒤 기록만 나간다. <button class="link" style="padding:0" data-act="mynotioncsvall">전체 다시 내보내기</button></p>';
     h += '<div style="text-align:center;margin-top:8px"><button class="link" data-act="mywipe">모든 기록 지우기</button></div></div>';
@@ -195,6 +197,7 @@
     if (a === 'mynotioncsvall') { await exportNotionCsv(true); return true; }
     if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
     if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
+    if (a === 'mynotiontpl') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(NOTION_TPL_URL); return true; } return false; }
     if (a === 'myprivacy') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(PRIVACY_URL); return true; } return false; }
     if (a === 'mywipego') { await wipeAll(); return true; }
     if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('개인 연결 설정을 열었다'); } return true; }

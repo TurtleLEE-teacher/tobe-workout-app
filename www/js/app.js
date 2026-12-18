@@ -748,7 +748,7 @@
     if (!el) return;
     if (el.closest('#sheet') && ev.target.id === 'sheet') return;
     const act = el.dataset.act, ds = el.dataset;
-    if (act === 'myprivacy' && WM.native && WM.native.isNative()) ev.preventDefault();
+    if ((act === 'myprivacy' || act === 'mynotiontpl') && WM.native && WM.native.isNative()) ev.preventDefault();
     try {
       if (act === 'tab') goTab(ds.v);
       else if (act === 'mode') { S.mode = ds.v; render(); }
