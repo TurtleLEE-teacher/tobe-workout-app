@@ -43,7 +43,7 @@
     if (S.configured || S.devOpen) h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
     h += '<form id="cfgForm" autocomplete="on" style="margin-top:12px"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>';
     h += '<label class="field" style="margin-top:0"><span>앱 키' + (S.configured ? ' (저장돼 있다. 바꿀 때만 입력)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>';
-    h += '<label class="field"><span>서버 주소 (같은 주소에서 열었으면 비운다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
+    h += '<label class="field"><span>서버 주소 (보통 비워 둔다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
     h += '<button class="btn" type="submit">저장</button></form>';
     h += '<div class="stack" style="margin-top:12px"><button class="btn sub sm" data-act="health">서버와 노션 확인</button><div class="small" id="healthOut">' + esc(S.healthMsg) + '</div>';
     h += '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></details>';

@@ -2,12 +2,16 @@
 (function (root) {
   const WM = root.WM = root.WM || {};
   const TIMEOUT_MS = 25000;
+  // 안드로이드 앱은 화면 파일이 폰 안(https://localhost)에 있어 /api 가 서버로 가지 않는다. 주소를 비워 두면 이 서버를 쓴다
+  const APP_BASE = 'https://workout-mugsal.ahfifa88.workers.dev';
+  const isNative = () => { const C = root.Capacitor; return !!(C && C.isNativePlatform && C.isNativePlatform()); };
 
   function fail(msg, code, status) { const e = new Error(msg); e.code = code || 'api'; e.status = status || 0; return e; }
 
   async function config() {
     const key = await WM.store.getSetting('appKey', '');
-    const base = String(await WM.store.getSetting('apiBase', '') || '').trim().replace(/\/+$/, '');
+    let base = String(await WM.store.getSetting('apiBase', '') || '').trim().replace(/\/+$/, '');
+    if (!base && isNative()) base = APP_BASE;
     return { key, base };
   }
   async function configured() {

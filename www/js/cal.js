@@ -30,7 +30,7 @@
       for (const e of w.exercises || []) h += '<div class="ex"><div class="nm">' + esc(e.name) + '</div><div class="small muted num">' + esc(ui.setsLine(e.sets)) + '</div></div>';
       const c = w.cardio || {};
       if (w.futsal || c.min || c.km) h += '<div class="ex"><div class="nm">' + [w.futsal ? '풋살' : '', c.min || c.km ? '유산소' : ''].filter(Boolean).join(', ') + '</div><div class="small muted num">' + esc([c.min ? c.min + '분' : '', c.km ? c.km + 'km' : '', c.steps ? core.fmtInt(c.steps) + '보' : ''].filter(Boolean).join(', ')) + '</div></div>';
-      if (w.note) h += '<div class="xs muted" style="margin-top:8px">메모: ' + esc(w.note) + '</div>';
+      if (w.note) h += '<div class="xs muted" style="margin-top:8px;white-space:pre-line">메모: ' + esc(w.note) + '</div>';
       h += '</div><div class="btnrow" style="margin-top:12px"><button class="btn sub sm" data-act="caledit" data-date="' + d + '">고치기</button><button class="btn gray sm" data-act="caladd" data-date="' + d + '">운동 더하기</button></div>';
       if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="caldel" data-date="' + d + '">이 날 기록 지우기</button></div>';
     } else if (d <= today) {

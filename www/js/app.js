@@ -655,7 +655,8 @@
         }
         const exercises = Object.entries(r.sets || {}).map(([name, sets]) => ({ name, note: '', sets: sets.map(([kg, reps]) => ({ kg: kg || null, reps, sec: null, km: null, type: 'n' })) }));
         const c = r.cardio || {};
-        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: '', hevyUrl: '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
+        const hv = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
+        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: core.noteFromDetail(r.detail, exercises.length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
         await store.put('workouts', w);
         const i = S.workouts.findIndex((x) => x.date === r.date);
         if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
@@ -676,10 +677,10 @@
     const o2 = $('#importOut'); if (o2) o2.textContent = S.importMsg;
   }
   // 앱을 열 때: 처음이면 올해 기록 전부, 아니면 최근 3주를 노션에서 다시 읽는다(노션 AI 로 넣은 날도 홈에 뜨게)
-  const IMPORT_VER = 2;
+  const IMPORT_VER = 3;
   async function autoSync() {
     if (!S.configured || S.syncing) return;
-    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기
+    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용)
     const ver = await store.getSetting('importVer', 0);
     const first = !S.workouts.some((w) => w.source === 'notion') || ver < IMPORT_VER;
     S.syncing = true; if (first && S.tab === 'home') render();

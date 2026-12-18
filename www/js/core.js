@@ -534,6 +534,26 @@
     return out.join('\n');
   }
 
+  // 노션 「세부 기록」에서 화면에 보일 메모만 고른다.
+  // 앱이 쓴 글이면 ◦ 줄(메모)만, 근력 날은 종목 줄과 원본 링크를 빼고, 유산소, 풋살 날은 글을 그대로 둔다.
+  // 기록 규칙 설명(디렉터 명시, 규칙에 따라 비움 같은 말)은 뺀다.
+  function noteFromDetail(detail, hasSets) {
+    const lines = String(detail || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return '';
+    const clean = (l) => l.replace(/^[•\-]\s*/, '')
+      .replace(/\s*\((디렉터|추정 아님)[^)]*\)/g, '')
+      .replace(/[\s,/]*(메인\s*1?\s*)?중량[^.]*규칙에 따라 비움\.?/g, '')
+      .trim();
+    // 화면에 필요 없는 기록 규칙, 출처, 검산 줄
+    const junk = /(https?:\/\/|^(원본|Hevy)\s*:|매핑|메인\s*\d|슬롯|옵션에 없어|평균 계산 제외|^출처\s*:|Hevy|volume|vol\b|볼륨 검산|신규 목표 등록|세트 합계 \d+회 기입)/i;
+    const keep = (l) => l && !junk.test(l);
+    if (lines.some((l) => /^◦/.test(l))) return lines.filter((l) => /^◦/.test(l)).map((l) => l.replace(/^◦\s*(메모:\s*)?/, '')).map(clean).filter(keep).join('\n');
+    let out = lines.map(clean);
+    // 근력 날: 세트 줄(무게×횟수), 종목 이름만 있는 줄은 세트로 이미 보인다
+    if (hasSets) out = out.filter((l) => !/^[^:]{1,40}:\s*[\d.,]+\s*(kg|회|x|×|\/)/i.test(l) && !/\d\s*(kg)?\s*[×x]\s*\d/i.test(l) && !/^[\[【][^\]】]*[\]】]$/.test(l) && !(/^[^\d]{1,30}$/.test(l) && /\((머신|바벨|덤벨|케이블|스미스)/.test(l)));
+    return out.filter(keep).join('\n');
+  }
+
   // ---------- 9. 하루 기록 ----------
   function cardioOf(workout) {
     const c = (workout && workout.cardio) || {};
@@ -864,7 +884,7 @@
   }
 
   return {
-    VERSION: '0.2.0', PART_LIST,
+    VERSION: '0.2.0', PART_LIST, noteFromDetail,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
