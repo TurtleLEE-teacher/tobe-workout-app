@@ -645,7 +645,7 @@ test('Worker: 잘못된 save 요청', async () => {
 test('build: dist/worker.js 를 만들고 GET / 이 index.html 을 준다', async () => {
   const r = build(root);
   assert.ok(fs.existsSync(r.file)); assert.ok(r.assets.includes('/index.html') && r.assets.includes('/js/core.js') && r.assets.includes('/js/app.js') && r.assets.includes('/css/app.css'));
-  for (const f of ['exdb', 'rec', 'cal', 'my']) assert.ok(r.assets.includes('/js/' + f + '.js'), f);
+  for (const f of ['exdb', 'rec', 'cal', 'my', 'native']) assert.ok(r.assets.includes('/js/' + f + '.js'), f);
   const mod = (await import(pathToFileURL(r.file).href + '?t=' + Date.now())).default;
   const env = newEnv();
   const home = await mod.fetch(new Request('https://wm.test/'), env);
@@ -806,6 +806,20 @@ test('build: 캐릭터 그림(webp)을 바이트 그대로 보낸다', async () 
   const pv = await mod.fetch(new Request('https://wm.test/privacy'), {});
   assert.equal(pv.status, 200); assert.ok((await pv.text()).includes('운동멱살 개인정보 처리방침'));
   fs.unlinkSync(tmp);
+});
+
+test('native: 웹판에서는 안드로이드 도우미가 아무것도 하지 않는다', async () => {
+  const g = { WM: {} };
+  new Function('globalThis', fs.readFileSync(path.join(root, 'www', 'js', 'native.js'), 'utf8'))(g);
+  const n = g.WM.native;
+  assert.equal(n.isNative(), false);
+  assert.equal(await n.saveText('a.json', '{}'), false);
+  n.onBack(() => { throw new Error('불리면 안 된다'); }); n.exit();
+  g.Capacitor = { isNativePlatform: () => true, Plugins: {} };
+  assert.equal(n.isNative(), true);
+  assert.equal(await n.saveText('a.json', '{}'), false);
+  const idx = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  assert.ok(idx.indexOf('js/native.js') > 0 && idx.indexOf('js/native.js') < idx.indexOf('js/app.js'), 'native.js 가 app.js 앞에 온다');
 });
 
 // ============ v2: 종목 사전, 100점 점수 (2026-12-18) ============
