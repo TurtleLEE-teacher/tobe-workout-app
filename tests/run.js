@@ -250,6 +250,43 @@ test('noteFromDetail: 근력 날은 세트 줄, 출처, 볼륨 줄을 빼고 메
   const app = core.detailText({ note: '허리 조심', exercises: [mkEx('벤치프레스(바벨)', [set(60, 5), set(60, 5)])] });
   eq(core.noteFromDetail(app, true), '허리 조심');
 });
+test('csvWorkouts: Hevy 파일(워밍업, 유산소, 날짜 모양, 같은 날 묶기)', () => {
+  const csv = 'title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe\n' +
+    '"Push","5 Jan 2026, 17:00","5 Jan 2026, 18:00","좋음","Bench Press (Barbell)",,"",0,"warmup",40,10,,,\n' +
+    '"Push","5 Jan 2026, 17:00","5 Jan 2026, 18:00","좋음","Bench Press (Barbell)",,"",1,"normal",80,5,,,8\n' +
+    '"Run","5 Jan 2026, 19:30","5 Jan 2026, 20:00","","Treadmill",,"",0,"normal",,,2.5,900,\n' +
+    '"Pull","7 Jan 2026, 07:00","7 Jan 2026, 08:00","","Pull Up",,"",0,"failure",,12,,,\n';
+  const r = core.csvWorkouts(csv);
+  eq([r.app, r.unitKnown, r.sets, r.bad, r.first, r.last], ['Hevy', true, 4, 0, '2026-01-05', '2026-01-07']);
+  eq(r.workouts[0].time, '17:00');
+  eq(r.workouts[0].exercises.map((e) => e.name), ['Bench Press (Barbell)', 'Treadmill']);
+  eq(r.workouts[0].exercises[0].sets.map((s) => [s.kg, s.reps, s.type]), [[40, 10, 'w'], [80, 5, 'n']]);
+  eq(r.workouts[0].exercises[1].sets[0], { kg: null, reps: null, sec: 900, km: 2.5, type: 'n' });
+  eq(r.workouts[1].exercises[0].sets[0], { kg: null, reps: 12, sec: null, km: null, type: 'f' });
+});
+test('csvWorkouts: Strong 파일(쌍반점, W, 쉬는 시간 줄, 파운드), 한글 표, 머리글 없음', () => {
+  const s = 'Date;Workout Name;Duration;Exercise Name;Set Order;Weight;Reps;Distance;Seconds;Notes;Workout Notes;RPE\n2026-01-06 07:10:00;"Legs";1h;"Squat (Barbell)";W;135;5;0;0;"";"";\n2026-01-06 07:10:00;"Legs";1h;"Squat (Barbell)";Rest Timer;0;0;0;90;"";"";\n2026-01-06 07:10:00;"Legs";1h;"Squat (Barbell)";1;225;5;0;0;"";"";\n';
+  const kg = core.csvWorkouts(s), lb = core.csvWorkouts(s, { unit: 'lb' });
+  eq([kg.app, kg.unitKnown, kg.sets], ['Strong', false, 2]);
+  eq(kg.workouts[0].exercises[0].sets.map((x) => [x.kg, x.type]), [[135, 'w'], [225, 'n']]);
+  eq(lb.workouts[0].exercises[0].sets.map((x) => x.kg), [61.2, 102.1]);
+  const k = core.csvWorkouts('날짜,종목,무게,횟수\n2026-02-01,벤치 프레스 (바벨),"60",10\n2026-02-01,벤치 프레스 (바벨),60,8\n,빈 날짜,10,1\n');
+  eq([k.app, k.sets, k.bad, k.workouts[0].exercises[0].sets.length], ['표', 2, 1, 2]);
+  eq(core.csvWorkouts('a,b\n1,2\n').error, '날짜와 종목 머리글을 찾지 못했다');
+});
+test('exdb.fromEnglish: 다른 앱 영어 이름을 사전 이름으로', () => {
+  const f = require(path.join(root, 'www', 'js', 'exdb.js')).fromEnglish;
+  eq(f('Bench Press (Barbell)'), '벤치 프레스 (바벨)');
+  eq(f('Bench Press (Dumbbell)'), '벤치 프레스 (덤벨)');
+  eq(f('Incline Bench Press (Dumbbell)'), '인클라인 벤치 프레스 (덤벨)');
+  eq(f('Romanian Deadlift (Barbell)'), '루마니안 데드리프트 (바벨)');
+  eq(f('Lat Pulldown (Cable)'), '랫 풀다운 (케이블)');
+  eq(f('Rear Delt Reverse Fly (Machine)'), '리버스 펙덱 플라이 (머신)');
+  eq(f('Pull Up'), '턱걸이');
+  eq(f('벤치 프레스 (바벨)'), null);
+  eq(f('Zercher Good Morning'), '굿모닝 (바벨)');
+  eq(f('Turkish Get Up'), null);
+});
 test('detailText 와 parseDetail 왕복', () => {
   const w = sampleWorkout();
   const got = core.parseDetail(core.detailText(w));
