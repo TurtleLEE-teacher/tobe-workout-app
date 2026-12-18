@@ -1,0 +1,156 @@
+/* 운동멱살 exdb.js: 기본 종목 사전. 이름은 Hevy 한국어 모양(이름 (기구))을 따른다.
+ * p 부위: 하체, 가슴, 등, 어깨, 후면어깨, 팔, 복근, 유산소
+ * q 기구: 바벨, 덤벨, 머신, 케이블, 스미스, 맨몸, 밴드, 기타
+ * m 입력: w 무게와 횟수, b 맨몸 횟수(무게는 더할 때만), t 시간(초), c 유산소(분, km)
+ * k 찾기 낱말(영어 이름 등)
+ * 부위는 core.partOf 와 어긋나면 안 된다(시험이 본다). partOf 가 모르는 이름만 사전 부위로 정해진다. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else { root.WM = root.WM || {}; root.WM.exdb = api; }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const L = [
+    // 가슴
+    ['벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'bench press'],
+    ['벤치 프레스 (덤벨)', '가슴', '덤벨', 'w', 'dumbbell bench press'],
+    ['벤치 프레스 (스미스 머신)', '가슴', '스미스', 'w', 'smith bench'],
+    ['인클라인 벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'incline bench'],
+    ['인클라인 벤치 프레스 (덤벨)', '가슴', '덤벨', 'w', 'incline dumbbell'],
+    ['인클라인 벤치 프레스 (스미스 머신)', '가슴', '스미스', 'w', 'incline smith'],
+    ['디클라인 벤치 프레스 (바벨)', '가슴', '바벨', 'w', 'decline bench'],
+    ['체스트 프레스 (머신)', '가슴', '머신', 'w', 'chest press'],
+    ['인클라인 체스트 프레스 (머신)', '가슴', '머신', 'w', 'incline chest press'],
+    ['아이소 래터럴 디클라인 프레스 (머신)', '가슴', '머신', 'w', 'iso lateral decline press'],
+    ['아이소 래터럴 체스트 프레스 (머신)', '가슴', '머신', 'w', 'iso lateral chest press'],
+    ['버터플라이 (펙덱)', '가슴', '머신', 'w', 'pec deck butterfly'],
+    ['케이블 플라이 크로스오버', '가슴', '케이블', 'w', 'cable crossover fly'],
+    ['플라이 (덤벨)', '가슴', '덤벨', 'w', 'dumbbell fly'],
+    ['인클라인 플라이 (덤벨)', '가슴', '덤벨', 'w', 'incline fly'],
+    ['딥스', '가슴', '맨몸', 'b', 'dips'],
+    ['푸시업', '가슴', '맨몸', 'b', 'push up pushup'],
+    ['인클라인 푸시업', '가슴', '맨몸', 'b', 'incline push up'],
+    ['체스트 프레스 (밴드)', '가슴', '밴드', 'w', 'band chest press'],
+    ['어시스트 딥스 (머신)', '가슴', '머신', 'w', 'assisted dip'],
+    // 등
+    ['턱걸이', '등', '맨몸', 'b', 'pull up pullup'],
+    ['친업', '등', '맨몸', 'b', 'chin up'],
+    ['어시스트 풀업 (머신)', '등', '머신', 'w', 'assisted pull up'],
+    ['랫 풀다운 (케이블)', '등', '케이블', 'w', 'lat pulldown'],
+    ['랫 풀다운 (머신)', '등', '머신', 'w', 'lat pulldown machine'],
+    ['원암 랫 풀다운 (케이블)', '등', '케이블', 'w', 'single arm lat pulldown'],
+    ['시티드 로우 (머신)', '등', '머신', 'w', 'seated row'],
+    ['시티드 케이블 로우', '등', '케이블', 'w', 'seated cable row'],
+    ['벤트오버 로우 (바벨)', '등', '바벨', 'w', 'barbell row'],
+    ['원암 로우 (덤벨)', '등', '덤벨', 'w', 'dumbbell row'],
+    ['T바 로우', '등', '바벨', 'w', 't bar row'],
+    ['아이소 래터럴 로우 (머신)', '등', '머신', 'w', 'iso lateral row'],
+    ['아이소 래터럴 하이 로우 (머신)', '등', '머신', 'w', 'iso lateral high row'],
+    ['로우 로우 (머신)', '등', '머신', 'w', 'low row'],
+    ['암 풀다운 (케이블)', '등', '케이블', 'w', 'straight arm pulldown'],
+    ['인버티드 로우', '등', '맨몸', 'b', 'inverted row'],
+    ['백 익스텐션', '등', '맨몸', 'b', 'back extension hyperextension'],
+    ['풀오버 (덤벨)', '등', '덤벨', 'w', 'pullover'],
+    ['슈러그 (덤벨)', '등', '덤벨', 'w', 'shrug'],
+    ['슈러그 (바벨)', '등', '바벨', 'w', 'barbell shrug'],
+    // 하체
+    ['스쿼트 (바벨)', '하체', '바벨', 'w', 'squat'],
+    ['프론트 스쿼트 (바벨)', '하체', '바벨', 'w', 'front squat'],
+    ['스쿼트 (스미스 머신)', '하체', '스미스', 'w', 'smith squat'],
+    ['핵 스쿼트 (머신)', '하체', '머신', 'w', 'hack squat'],
+    ['펜듈럼 스쿼트 (머신)', '하체', '머신', 'w', 'pendulum squat'],
+    ['벨트 스쿼트 (머신)', '하체', '머신', 'w', 'belt squat'],
+    ['고블릿 스쿼트 (덤벨)', '하체', '덤벨', 'w', 'goblet squat'],
+    ['불가리안 스플릿 스쿼트 (덤벨)', '하체', '덤벨', 'w', 'bulgarian split squat'],
+    ['맨몸 스쿼트', '하체', '맨몸', 'b', 'air squat bodyweight'],
+    ['레그 프레스 (머신)', '하체', '머신', 'w', 'leg press'],
+    ['레그 익스텐션 (머신)', '하체', '머신', 'w', 'leg extension'],
+    ['라잉 레그 컬 (머신)', '하체', '머신', 'w', 'lying leg curl'],
+    ['시티드 레그 컬 (머신)', '하체', '머신', 'w', 'seated leg curl'],
+    ['루마니안 데드리프트 (바벨)', '하체', '바벨', 'w', 'romanian deadlift rdl'],
+    ['루마니안 데드리프트 (덤벨)', '하체', '덤벨', 'w', 'dumbbell rdl'],
+    ['데드리프트 (바벨)', '하체', '바벨', 'w', 'deadlift'],
+    ['스모 데드리프트 (바벨)', '하체', '바벨', 'w', 'sumo deadlift'],
+    ['런지 (덤벨)', '하체', '덤벨', 'w', 'lunge'],
+    ['워킹 런지 (덤벨)', '하체', '덤벨', 'w', 'walking lunge'],
+    ['힙 쓰러스트 (바벨)', '하체', '바벨', 'w', 'hip thrust'],
+    ['힙 쓰러스트 (머신)', '하체', '머신', 'w', 'hip thrust machine'],
+    ['힙 어브덕션 (머신)', '하체', '머신', 'w', 'hip abduction'],
+    ['힙 어덕션 (머신)', '하체', '머신', 'w', 'hip adduction'],
+    ['카프 레이즈 (머신)', '하체', '머신', 'w', 'calf raise'],
+    ['카프 프레스 (머신)', '하체', '머신', 'w', 'calf press'],
+    ['글루트 킥백 (머신)', '하체', '머신', 'w', 'glute kickback'],
+    ['스텝업 (덤벨)', '하체', '덤벨', 'w', 'step up'],
+    ['굿모닝 (바벨)', '하체', '바벨', 'w', 'good morning'],
+    // 어깨
+    ['오버헤드 프레스 (바벨)', '어깨', '바벨', 'w', 'overhead press ohp'],
+    ['숄더 프레스 (덤벨)', '어깨', '덤벨', 'w', 'shoulder press'],
+    ['숄더 프레스 (머신)', '어깨', '머신', 'w', 'shoulder press machine'],
+    ['숄더 프레스 (스미스 머신)', '어깨', '스미스', 'w', 'smith shoulder press'],
+    ['아놀드 프레스 (덤벨)', '어깨', '덤벨', 'w', 'arnold press'],
+    ['레터럴 레이즈 (덤벨)', '어깨', '덤벨', 'w', 'lateral raise'],
+    ['레터럴 레이즈 (머신)', '어깨', '머신', 'w', 'lateral raise machine'],
+    ['레터럴 레이즈 (케이블)', '어깨', '케이블', 'w', 'cable lateral raise'],
+    ['프론트 레이즈 (덤벨)', '어깨', '덤벨', 'w', 'front raise'],
+    ['케이블 Y 레이즈', '어깨', '케이블', 'w', 'y raise'],
+    ['리버스 펙덱 플라이 (머신)', '후면어깨', '머신', 'w', 'reverse pec deck rear delt'],
+    ['페이스풀 (케이블)', '후면어깨', '케이블', 'w', 'face pull'],
+    ['리어 델트 레이즈 (덤벨)', '후면어깨', '덤벨', 'w', 'rear delt raise'],
+    ['리어 델트 플라이 (케이블)', '후면어깨', '케이블', 'w', 'rear delt fly cable'],
+    // 팔
+    ['바벨 컬', '팔', '바벨', 'w', 'barbell curl biceps'],
+    ['EZ바 컬', '팔', '바벨', 'w', 'ez bar curl'],
+    ['덤벨 컬', '팔', '덤벨', 'w', 'dumbbell curl'],
+    ['해머 컬 (덤벨)', '팔', '덤벨', 'w', 'hammer curl'],
+    ['프리처 컬 (머신)', '팔', '머신', 'w', 'preacher curl'],
+    ['케이블 컬', '팔', '케이블', 'w', 'cable curl'],
+    ['케이블 해머 컬', '팔', '케이블', 'w', 'cable hammer curl'],
+    ['컨센트레이션 컬 (덤벨)', '팔', '덤벨', 'w', 'concentration curl'],
+    ['리스트 컬 (덤벨)', '팔', '덤벨', 'w', 'wrist curl'],
+    ['트라이셉스 푸시다운 (케이블)', '팔', '케이블', 'w', 'triceps pushdown'],
+    ['로프 푸시다운 (케이블)', '팔', '케이블', 'w', 'rope pushdown'],
+    ['오버헤드 트라이셉스 익스텐션 (케이블)', '팔', '케이블', 'w', 'overhead triceps extension'],
+    ['오버헤드 트라이셉스 익스텐션 (덤벨)', '팔', '덤벨', 'w', 'dumbbell triceps extension'],
+    ['라잉 트라이셉스 익스텐션 (바벨)', '팔', '바벨', 'w', 'skull crusher lying triceps'],
+    ['트라이셉스 킥백 (덤벨)', '팔', '덤벨', 'w', 'triceps kickback'],
+    ['스컬 크러셔 (EZ바)', '팔', '바벨', 'w', 'skull crusher'],
+    // 복근
+    ['케이블 크런치', '복근', '케이블', 'w', 'cable crunch'],
+    ['크런치', '복근', '맨몸', 'b', 'crunch'],
+    ['크런치 (머신)', '복근', '머신', 'w', 'crunch machine'],
+    ['바이시클 크런치', '복근', '맨몸', 'b', 'bicycle crunch'],
+    ['행잉 레그 레이즈', '복근', '맨몸', 'b', 'hanging leg raise'],
+    ['레그 레이즈', '복근', '맨몸', 'b', 'leg raise'],
+    ['데드버그', '복근', '맨몸', 'b', 'dead bug'],
+    ['앱 롤아웃', '복근', '기타', 'b', 'ab rollout wheel'],
+    ['러시안 트위스트', '복근', '맨몸', 'b', 'russian twist'],
+    ['싯업', '복근', '맨몸', 'b', 'sit up situp'],
+    ['플랭크', '복근', '맨몸', 't', 'plank'],
+    ['사이드 플랭크', '복근', '맨몸', 't', 'side plank'],
+    // 유산소
+    ['러닝 (트레드밀)', '유산소', '기타', 'c', 'treadmill run'],
+    ['야외 러닝', '유산소', '기타', 'c', 'outdoor run'],
+    ['걷기', '유산소', '기타', 'c', 'walk'],
+    ['인클라인 걷기 (트레드밀)', '유산소', '기타', 'c', 'incline walk'],
+    ['사이클 (실내)', '유산소', '기타', 'c', 'bike cycle'],
+    ['천국의 계단', '유산소', '기타', 'c', 'stair climber stairmaster'],
+    ['로잉 머신', '유산소', '기타', 'c', 'rowing machine erg'],
+    ['일립티컬', '유산소', '기타', 'c', 'elliptical'],
+    ['줄넘기', '유산소', '기타', 'c', 'jump rope'],
+    ['수영', '유산소', '기타', 'c', 'swim'],
+  ];
+  const LIST = L.map(([n, p, q, m, k]) => ({ n, p, q, m, k: k || '' }));
+  // 부위 사전: 유산소는 빼고(유산소는 세트 모양으로 가린다) 이름 > 부위
+  const PARTS = {};
+  for (const e of LIST) if (e.p !== '유산소') PARTS[e.n] = e.p;
+  const TABS = ['가슴', '등', '하체', '어깨', '팔', '복근', '유산소'];
+  const tabOf = (p) => (p === '후면어깨' ? '어깨' : p);
+  const norm = (s) => String(s || '').toLowerCase().replace(/[\s()]/g, '');
+  function find(name) { const k = norm(name); return LIST.find((e) => norm(e.n) === k) || null; }
+  function search(q, list) {
+    const k = norm(q);
+    if (!k) return (list || LIST).slice();
+    return (list || LIST).filter((e) => norm(e.n).includes(k) || norm(e.k).includes(k) || norm(e.q) === k);
+  }
+  return { LIST, PARTS, TABS, tabOf, find, search, norm };
+});

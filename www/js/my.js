@@ -1,0 +1,107 @@
+/* 운동멱살 my.js: 마이 탭. 캐릭터(성별, 옷), 주간 목표(목표 부위, 목표 세트, 목표 일수), 휴식 타이머,
+ * 루틴 관리, 내 종목, 백업 파일 내보내기와 불러오기, 개인 연결(노션, 접어 둠), 앱 정보. */
+(function (root) {
+  'use strict';
+  const WM = root.WM, ui = WM.ui, core = WM.core, store = WM.store;
+  const S = ui.S, esc = ui.esc;
+  const doc = root.document;
+  const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
+  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals'];
+
+  function seg(key, opts) {
+    return '<div class="seg2">' + opts.map(([v, l]) => '<button class="' + (String(S.prof[key]) === String(v) ? 'on' : '') + '" data-act="myset" data-k="' + key + '" data-v="' + esc(v) + '">' + esc(l) + '</button>').join('') + '</div>';
+  }
+  function html() {
+    const P = S.prof, H = ui.history(), lv = H[H.length - 1].level;
+    let h = '<div class="top"><h1>마이</h1></div>';
+    // 캐릭터
+    h += '<div class="card"><h2>내 캐릭터</h2><div class="my-char"><img src="' + ui.charSrc(lv) + '" alt="" width="88" height="128"><div class="grow">';
+    h += '<div class="field" style="margin-top:0"><span>성별</span>' + seg('sex', [['m', '남자'], ['f', '여자']]) + '</div>';
+    h += '<div class="field" style="margin-bottom:0"><span>옷</span>' + seg('costume', [['t', '기본 티'], ['w', '트레이닝복']]) + '</div></div></div>';
+    if (!ui.CHAR_READY[P.sex + P.costume]) h += '<p class="xs muted" style="margin:12px 0 0">이 캐릭터 그림은 준비 중이다. 나올 때까지 기본 캐릭터로 보인다.</p>';
+    h += '</div>';
+    // 목표
+    h += '<div class="card"><h2>주간 목표</h2>';
+    h += '<div class="field" style="margin-top:0"><span>목표 부위 (부위 볼륨 60점을 똑같이 나눈다)</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (P.parts.includes(p) ? ' on' : '') + '" data-act="mypart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
+    h += '<div class="field"><span>부위마다 주 목표 세트</span>' + seg('sets', [[6, '초보 6'], [10, '보통 10'], [14, '상급 14']]) + '</div>';
+    h += '<div class="field"><span>주 목표 운동 일수</span>' + seg('days', [[2, '2일'], [3, '3일'], [4, '4일'], [5, '5일']]) + '</div>';
+    h += '<div class="field" style="margin-bottom:0"><span>휴식 타이머</span>' + seg('rest', [[60, '60초'], [90, '90초'], [120, '2분'], [180, '3분']]) + '</div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">목표를 바꾸면 지난 주 점수도 새 목표로 다시 계산한다.</p></div>';
+    // 루틴, 내 종목
+    h += '<div class="card"><h2>루틴</h2>';
+    h += S.routines.length ? S.routines.map((r) => '<div class="li"><div class="grow"><b>' + esc(r.name) + '</b><div class="xs muted">' + esc(r.exs.map((e) => e.name + ' ' + e.n + '세트').join(', ')) + '</div></div><button class="link" data-act="myrtdel" data-id="' + esc(r.id) + '">빼기</button></div>').join('') : '<p class="small muted" style="margin:0">기록 화면에서 「루틴으로 저장」을 누르면 여기에 생긴다.</p>';
+    h += '</div>';
+    if (S.myEx.length) h += '<div class="card"><h2>내 종목</h2>' + S.myEx.map((e, i) => '<div class="li"><div class="grow"><b>' + esc(e.n) + '</b><div class="xs muted">' + esc(e.p) + '</div></div><button class="link" data-act="myexdel" data-i="' + i + '">빼기</button></div>').join('') + '</div>';
+    // 데이터
+    h += '<div class="card"><h2>데이터</h2><div class="stack"><button class="btn sub sm" data-act="mybackup">백업 파일 내보내기</button>';
+    h += '<label class="btn gray sm" role="button">백업 파일 불러오기<input type="file" accept="application/json,.json" data-my="file" hidden></label>';
+    h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p></div>';
+    // 개인 연결(노션): 접어 둔다
+    h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
+    h += '<form id="cfgForm" autocomplete="on" style="margin-top:12px"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>';
+    h += '<label class="field" style="margin-top:0"><span>앱 키' + (S.configured ? ' (저장돼 있다. 바꿀 때만 입력)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>';
+    h += '<label class="field"><span>서버 주소 (같은 주소에서 열었으면 비운다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
+    h += '<button class="btn" type="submit">저장</button></form>';
+    h += '<div class="stack" style="margin-top:12px"><button class="btn sub sm" data-act="health">서버와 노션 확인</button><div class="small" id="healthOut">' + esc(S.healthMsg) + '</div>';
+    h += '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></details>';
+    // 앱 정보
+    const ver = (doc.querySelector('meta[name=app-build]') || {}).content || '';
+    h += '<div class="card soft"><div class="small muted">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div></div>';
+    return h;
+  }
+
+  async function saveProf() { await store.setSetting('profile', S.prof); ui.touch(); }
+  async function exportBackup() {
+    const data = { app: 'workout-mugsal', ver: 1, at: new Date().toISOString(), workouts: await store.all('workouts'), settings: {}, parts: await store.dict('parts'), aliases: await store.dict('aliases') };
+    for (const k of BACKUP_KEYS) data.settings[k] = await store.getSetting(k, null);
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const a = doc.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '운동멱살_백업_' + core.todayKST() + '.json';
+    doc.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    S.lastBackup = core.todayKST();
+    await store.setSetting('lastBackup', S.lastBackup);
+    ui.toast('백업 파일을 내보냈다(운동 ' + data.workouts.length + '일)');
+    ui.render();
+  }
+  async function importBackup(file) {
+    const text = await file.text();
+    let d;
+    try { d = JSON.parse(text); } catch (e) { ui.toast('백업 파일이 아니다'); return; }
+    if (!d || d.app !== 'workout-mugsal' || !Array.isArray(d.workouts)) { ui.toast('운동멱살 백업 파일이 아니다'); return; }
+    let n = 0;
+    for (const w of d.workouts) if (w && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Array.isArray(w.exercises)) { await store.put('workouts', w); n++; }
+    for (const k of BACKUP_KEYS) if (d.settings && d.settings[k] !== null && d.settings[k] !== undefined) await store.setSetting(k, d.settings[k]);
+    for (const [k, v] of Object.entries(d.parts || {})) await store.setDict('parts', k, v);
+    for (const [k, v] of Object.entries(d.aliases || {})) await store.setDict('aliases', k, v);
+    await ui.loadAll();
+    ui.render();
+    ui.toast('백업에서 운동 ' + n + '일을 불러왔다');
+  }
+  async function act(a, el, ds) {
+    if (a === 'myset') {
+      const k = ds.k, v = ds.v;
+      S.prof[k] = ['sets', 'days', 'rest'].includes(k) ? +v : v;
+      await saveProf(); ui.render(); return true;
+    }
+    if (a === 'mypart') {
+      const p = ds.v, P = S.prof;
+      if (P.parts.includes(p)) { if (P.parts.length === 1) { ui.toast('목표 부위는 1개 이상이다'); return true; } P.parts = P.parts.filter((x) => x !== p); }
+      else P.parts = PARTS6.filter((x) => x === p || P.parts.includes(x));
+      await saveProf(); ui.render(); return true;
+    }
+    if (a === 'myrtdel') { S.routines = S.routines.filter((r) => r.id !== ds.id); await store.setSetting('routines', S.routines); ui.render(); return true; }
+    if (a === 'myexdel') { S.myEx.splice(+ds.i, 1); await store.setSetting('myEx', S.myEx); ui.render(); return true; }
+    if (a === 'mybackup') { await exportBackup(); return true; }
+    if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
+    return false;
+  }
+  async function change(el) {
+    if (el.dataset && el.dataset.my === 'file') { const f = el.files && el.files[0]; if (f) await importBackup(f); el.value = ''; return true; }
+    return false;
+  }
+  async function init() { S.lastBackup = await store.getSetting('lastBackup', ''); }
+  WM.mods.my = { html, act, change, init };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

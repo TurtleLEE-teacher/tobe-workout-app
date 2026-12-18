@@ -705,6 +705,158 @@
     });
   }
 
+  // ---------- 13. 100점 점수 (v2, 2026-12-18 디렉터 선택 「주간 100점, 등급 2주 평균」) ----------
+  // 주간 100점 = 부위 볼륨 60 + 꾸준함 20 + 성장 10 + 균형 10
+  //  부위 볼륨: 목표 부위(기본 하체, 가슴, 등)에 60 을 똑같이 나눔. 부위마다 min(1, 본세트 / 목표 세트)
+  //  꾸준함: min(1, 운동한 날 / 목표 일수) x 20. 유산소, 풋살만 한 날도 운동한 날이다
+  //  성장: 어느 종목이든 추정 1RM 이 지난 4주 최고를 넘으면 10, 맨몸 최다 횟수만 늘면 5
+  //  균형: 목표가 아닌 부위 중 3세트 이상 한 부위 비율 x 10 (목표가 6부위 전부면 10)
+  // 몸 등급은 지난 두 주(쉼 주 빼고) 평균: 30 말랑이, 45 보통이, 60 탄탄이, 75 근육이, 90 몸짱
+  const SIX = ['하체', '가슴', '등', '어깨', '팔', '복근'];
+  const LV_CUT = [0, 30, 45, 60, 75, 90];
+  const SCORE_GOAL = { parts: ['하체', '가슴', '등'], sets: 10, days: 3 };
+  function six(g) {
+    g = g || {};
+    return { '하체': g['하체'] || 0, '가슴': g['가슴'] || 0, '등': g['등'] || 0, '어깨': (g['어깨'] || 0) + (g['후면어깨'] || 0), '팔': g['팔'] || 0, '복근': g['복근'] || 0 };
+  }
+  const exKey = (name) => nz(name) + '|' + eqTag(parenOf(name));
+  const hasLift = (w) => !!w && (w.exercises || []).some((ex) => !isCardioExercise(ex.name, ex.sets) && (ex.sets || []).some((s) => repsOf(s) > 0));
+  function isActiveDay(w) {
+    if (!w) return false;
+    const c = w.cardio || {};
+    return hasLift(w) || !!w.futsal || +c.min > 0 || +c.km > 0 || +c.sec > 0 || (w.exercises || []).some((ex) => isCardioExercise(ex.name, ex.sets));
+  }
+  // 기간 안 종목별 최고: 추정 1RM(e1), 맨몸 최다 횟수(bw). 워밍업 세트는 뺀다
+  function bests(workouts, from, to) {
+    const out = {};
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < from || w.date > to) continue;
+      for (const ex of w.exercises || []) {
+        if (isCardioExercise(ex.name, ex.sets)) continue;
+        const k = exKey(ex.name);
+        for (const s of ex.sets || []) {
+          const kg = kgOf(s), r = repsOf(s);
+          if (!(r > 0) || (s && s.type === 'w')) continue;
+          const o = out[k] || (out[k] = { name: ex.name, e1: 0, bw: 0, byKg: {} });
+          if (kg > 0) { const e = e1rm(kg, r); if (e && e > o.e1) { o.e1 = e; o.name = ex.name; } }
+          else if (r > o.bw) o.bw = r;
+          const kk = String(round1(kg));
+          if (!(o.byKg[kk] >= r)) o.byKg[kk] = r;
+        }
+      }
+    }
+    return out;
+  }
+  function weekScore100(workouts, monday, opt) {
+    opt = opt || {};
+    const parts = (opt.parts && opt.parts.length ? opt.parts : SCORE_GOAL.parts).filter((p) => SIX.includes(p));
+    const goalSets = +opt.sets || SCORE_GOAL.sets, goalDays = +opt.days || SCORE_GOAL.days;
+    const sunday = addDays(monday, 6);
+    const g = six(weekGauge(workouts, monday, opt.userDict));
+    const per = 60 / parts.length, partPts = {};
+    let vol = 0;
+    for (const p of parts) { partPts[p] = round1(per * Math.min(1, g[p] / goalSets)); vol += per * Math.min(1, g[p] / goalSets); }
+    const days = (workouts || []).filter((w) => w && w.date >= monday && w.date <= sunday && isActiveDay(w)).length;
+    const cons = 20 * Math.min(1, days / goalDays);
+    // 성장은 자주 하는 종목(지난 8주 날 수 위 4개)만 본다. 종목을 많이 한다고 성장 점수가 쉽게 나오지 않게
+    const keys = new Set(opt.keyLifts || freqLifts(workouts, addDays(monday, -56), addDays(monday, -1), 4).map((x) => x.key));
+    const cur = bests(workouts, monday, sunday), prior = bests(workouts, addDays(monday, -28), addDays(monday, -1));
+    const prs = [], repPrs = [];
+    for (const k of Object.keys(cur)) {
+      const c = cur[k], p = prior[k];
+      if (!p || !keys.has(k)) continue;
+      if (c.e1 > 0 && p.e1 > 0 && c.e1 > p.e1 + 1e-9) { prs.push({ name: c.name, from: round1(p.e1), to: round1(c.e1) }); continue; }
+      for (const kk of Object.keys(c.byKg)) {
+        if (p.byKg[kk] > 0 && c.byKg[kk] > p.byKg[kk]) { repPrs.push({ name: c.name, kg: +kk, from: p.byKg[kk], to: c.byKg[kk] }); break; }
+      }
+    }
+    const growth = prs.length ? 10 : repPrs.length ? 5 : 0;
+    const others = SIX.filter((p) => !parts.includes(p));
+    const balHit = others.filter((p) => g[p] >= 3);
+    const bal = others.length ? (10 * balHit.length) / others.length : 10;
+    const r = Math.round;
+    const total = Math.min(100, r(vol) + r(cons) + growth + r(bal));
+    return { monday, total, vol: r(vol), cons: r(cons), growth, bal: r(bal), g, days, parts, goalSets, goalDays, partPts, prs, repPrs, others, balHit };
+  }
+  const level100 = (avg) => LV_CUT.filter((t) => +avg >= t).length; // 1~6
+  // 주마다 점수와 그 주에 보이는 등급(지난 두 주 평균, 쉼 주 뺀다). 마지막 주는 진행 중이어도 된다
+  function scoreHistory(workouts, mondays, opt, restWeeks) {
+    const rest = new Set(restWeeks || []);
+    const list = mondays.map((m) => ({ ...weekScore100(workouts, m, opt), rest: rest.has(m) }));
+    list.forEach((w, i) => {
+      const prev = list.slice(0, i).filter((x) => !x.rest).slice(-2);
+      w.basis = prev.length ? Math.round(prev.reduce((a, x) => a + x.total, 0) / prev.length) : null;
+      w.level = w.basis === null ? 1 : level100(w.basis);
+      w.lastTotal = prev.length ? prev[prev.length - 1].total : null;
+    });
+    return list;
+  }
+  // 다음 주 등급 기준이 cut 에 닿으려면 이번 주에 몇 점이 필요한가(지난 주 점수 last 와 평균)
+  function needThisWeek(cut, lastTotal) {
+    if (lastTotal === null || lastTotal === undefined) return cut;
+    return Math.max(0, 2 * cut - lastTotal);
+  }
+  // 추정 1RM 신기록이 나온 날(종목별 처음 기록은 기준이라 빼고, 그 뒤 넘은 날만)
+  function prTimeline(workouts) {
+    const best = {}, ev = [];
+    const ws = (workouts || []).filter((w) => w && w.date).slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const w of ws) {
+      const day = {};
+      for (const ex of w.exercises || []) {
+        if (isCardioExercise(ex.name, ex.sets)) continue;
+        const k = exKey(ex.name);
+        for (const s of ex.sets || []) {
+          if (s && s.type === 'w') continue;
+          const e = e1rm(kgOf(s), repsOf(s));
+          if (e && (!day[k] || e > day[k].e1)) day[k] = { e1: e, kg: kgOf(s), reps: repsOf(s), name: ex.name };
+        }
+      }
+      for (const k of Object.keys(day)) {
+        const d = day[k], b = best[k];
+        if (b !== undefined && d.e1 > b + 1e-9) ev.push({ date: w.date, key: k, name: d.name, e1: round1(d.e1), prev: round1(b), kg: d.kg, reps: d.reps });
+        if (b === undefined || d.e1 > b) best[k] = d.e1;
+      }
+    }
+    return ev;
+  }
+  // 주마다 한 종목(exKey)의 추정 1RM 최고. 없으면 null
+  function e1rmSeries(workouts, key, mondays) {
+    return mondays.map((m) => { const b = bests(workouts, m, addDays(m, 6))[key]; return b && b.e1 > 0 ? round1(b.e1) : null; });
+  }
+  // 근력 종목(맨몸 포함) 중 기간 안 많이 한 순서(날 수)
+  function freqLifts(workouts, from, to, n) {
+    const c = {};
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < from || w.date > to) continue;
+      const seen = new Set();
+      for (const ex of w.exercises || []) {
+        if (isCardioExercise(ex.name, ex.sets) || !(ex.sets || []).some((s) => repsOf(s) > 0)) continue;
+        const k = exKey(ex.name);
+        if (seen.has(k)) continue; seen.add(k);
+        c[k] = c[k] || { key: k, name: ex.name, n: 0, last: '' };
+        c[k].n++; if (w.date >= c[k].last) { c[k].last = w.date; c[k].name = ex.name; }
+      }
+    }
+    return Object.values(c).sort((a, b) => b.n - a.n || (a.last < b.last ? 1 : -1)).slice(0, n || 4);
+  }
+  // 무게를 단 종목 중 많이 한 순서(날 수)
+  function topLifts(workouts, from, n) {
+    const c = {};
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < from) continue;
+      const seen = new Set();
+      for (const ex of w.exercises || []) {
+        if (isCardioExercise(ex.name, ex.sets)) continue;
+        if (!(ex.sets || []).some((s) => e1rm(kgOf(s), repsOf(s)))) continue;
+        const k = exKey(ex.name);
+        if (seen.has(k)) continue; seen.add(k);
+        c[k] = c[k] || { key: k, name: ex.name, n: 0, last: '' };
+        c[k].n++; if (w.date >= c[k].last) { c[k].last = w.date; c[k].name = ex.name; }
+      }
+    }
+    return Object.values(c).sort((a, b) => b.n - a.n || (a.last < b.last ? 1 : -1)).slice(0, n || 4);
+  }
+
   // ---------- 노션 기록 행에서 주 단위 풋살 횟수 ----------
   function weekFutsal(workouts, monday) {
     const sunday = addDays(monday, 6);
@@ -712,13 +864,14 @@
   }
 
   return {
-    VERSION: '0.1.0', PART_LIST,
+    VERSION: '0.2.0', PART_LIST,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
     partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf,
     matchGoal, canonicalName, nz, eqTag,
     e1rm, weekBest, buildWeeks, weekScores, weekFutsal, isCardioExercise, mergeByName, learnAliases,
-    THRESHOLDS,
+    THRESHOLDS, KEY3,
+    SIX, LV_CUT, SCORE_GOAL, six, exKey, hasLift, isActiveDay, bests, weekScore100, level100, scoreHistory, needThisWeek, prTimeline, e1rmSeries, topLifts, freqLifts,
   };
 });

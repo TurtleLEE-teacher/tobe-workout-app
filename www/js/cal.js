@@ -1,0 +1,92 @@
+/* 운동멱살 cal.js: 캘린더 탭. 달력(월요일 시작)에 운동한 날 점, 주마다 점수 알약(누르면 점수 계산 시트),
+ * 날을 누르면 그날 기록과 고치기, 더하기, 지우기. */
+(function (root) {
+  'use strict';
+  const WM = root.WM, ui = WM.ui, core = WM.core;
+  const S = ui.S, esc = ui.esc;
+
+  const pad = (n) => String(n).padStart(2, '0');
+  function shiftMonth(ym, d) {
+    let [y, m] = ym.split('-').map(Number);
+    m += d; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; }
+    return y + '-' + pad(m);
+  }
+  function monthStats(ym) {
+    let days = 0, lift = 0, sets = 0;
+    for (const w of S.workouts) {
+      if (w.date.slice(0, 7) !== ym || !core.isActiveDay(w)) continue;
+      days++;
+      if (ui.isLiftDay(w)) lift++;
+      for (const e of w.exercises || []) if (!core.isCardioExercise(e.name, e.sets)) sets += (e.sets || []).filter((s) => s.reps > 0).length;
+    }
+    return { days, lift, sets };
+  }
+  function dayCardHtml(d) {
+    const today = core.todayKST();
+    const w = S.workouts.find((x) => x.date === d);
+    let h = '<div class="card"><div class="between"><h2 style="margin:0">' + esc(ui.mdLabel(d)) + ' (' + esc(ui.dowOf(d)) + ')</h2>' + (w && S.configured ? '<span class="tag">' + (w.source === 'notion' ? '노션 기록' : '폰 기록') + '</span>' : '') + '</div>';
+    if (w && core.isActiveDay(w)) {
+      h += '<div style="margin-top:8px">';
+      for (const e of w.exercises || []) h += '<div class="ex"><div class="nm">' + esc(e.name) + '</div><div class="small muted num">' + esc(ui.setsLine(e.sets)) + '</div></div>';
+      const c = w.cardio || {};
+      if (w.futsal || c.min || c.km) h += '<div class="ex"><div class="nm">' + [w.futsal ? '풋살' : '', c.min || c.km ? '유산소' : ''].filter(Boolean).join(', ') + '</div><div class="small muted num">' + esc([c.min ? c.min + '분' : '', c.km ? c.km + 'km' : '', c.steps ? core.fmtInt(c.steps) + '보' : ''].filter(Boolean).join(', ')) + '</div></div>';
+      if (w.note) h += '<div class="xs muted" style="margin-top:8px">메모: ' + esc(w.note) + '</div>';
+      h += '</div><div class="btnrow" style="margin-top:12px"><button class="btn sub sm" data-act="caledit" data-date="' + d + '">고치기</button><button class="btn gray sm" data-act="caladd" data-date="' + d + '">운동 더하기</button></div>';
+      if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="caldel" data-date="' + d + '">이 날 기록 지우기</button></div>';
+    } else if (d <= today) {
+      h += '<p class="small muted">기록이 없다.</p><button class="btn sub sm" data-act="caladd" data-date="' + d + '">이 날 기록하기</button>';
+    } else h += '<p class="small muted" style="margin-bottom:0">아직 오지 않은 날이다.</p>';
+    return h + '</div>';
+  }
+  function html() {
+    const today = core.todayKST();
+    if (!S.cal.month) S.cal.month = today.slice(0, 7);
+    if (!S.cal.sel) S.cal.sel = today;
+    const ym = S.cal.month, [y, mo] = ym.split('-').map(Number);
+    const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const first = ym + '-01', end = ym + '-' + pad(last);
+    const firstData = S.workouts.length ? S.workouts[0].date : today;
+    const byDate = {};
+    for (const w of S.workouts) if (w.date >= core.addDays(first, -7) && w.date <= core.addDays(end, 7)) byDate[w.date] = w;
+    let h = '<div class="top"><h1>캘린더</h1>' + (ym !== today.slice(0, 7) ? '<button class="link" data-act="caltoday">오늘</button>' : '') + '</div>';
+    h += '<div class="card cal-card"><div class="between"><button class="iconbtn" data-act="calmon" data-v="-1" aria-label="지난달">' + ui.ICON.left + '</button><b class="cal-t num">' + y + '년 ' + mo + '월</b><button class="iconbtn" data-act="calmon" data-v="1" aria-label="다음 달"' + (ym >= today.slice(0, 7) ? ' disabled' : '') + '>' + ui.ICON.right + '</button></div>';
+    h += '<div class="cal"><div class="cal-r cal-h">' + ['월', '화', '수', '목', '금', '토', '일'].map((d) => '<span>' + d + '</span>').join('') + '<span>점수</span></div>';
+    for (let m = core.mondayOf(first); m <= end; m = core.addDays(m, 7)) {
+      h += '<div class="cal-r">';
+      for (let i = 0; i < 7; i++) {
+        const d = core.addDays(m, i), w = byDate[d];
+        const cls = ['cd', d.slice(0, 7) !== ym ? 'out' : '', d > today ? 'fut' : '', d === today ? 'today' : '', d === S.cal.sel ? 'sel' : ''].filter(Boolean).join(' ');
+        h += '<button class="' + cls + '" data-act="calsel" data-date="' + d + '"><span class="num">' + (+d.slice(8, 10)) + '</span><i class="dot ' + ui.dayKind(w) + '"></i></button>';
+      }
+      if (m <= today && core.addDays(m, 6) >= firstData) {
+        const wk = ui.weekOf(m);
+        h += wk.rest ? '<button class="pill" data-act="score" data-m="' + m + '">쉼</button>' : '<button class="pill ' + ui.signal(wk.total) + '" data-act="score" data-m="' + m + '" aria-label="' + esc(ui.mdLabel(m)) + ' 주 점수"><span class="num">' + wk.total + '</span></button>';
+      } else h += '<span></span>';
+      h += '</div>';
+    }
+    const st = monthStats(ym);
+    h += '</div><div class="legend" style="margin-top:12px"><span><i class="dot lift"></i>근력</span><span><i class="dot cardio"></i>유산소, 풋살</span><span class="muted">점수를 누르면 계산을 본다</span></div>';
+    h += '<div class="small" style="margin-top:12px">이 달 운동 <b class="num">' + st.days + '일</b>' + (st.lift !== st.days ? ' (근력 ' + st.lift + '일)' : '') + ', 근력 <b class="num">' + st.sets + '세트</b></div></div>';
+    h += dayCardHtml(S.cal.sel);
+    return h;
+  }
+  function delSheetHtml() {
+    const d = S.sheetData && S.sheetData.date;
+    return '<div class="panel"><div class="top"><h1>기록 지우기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">' + esc(ui.mdLabel(d)) + ' 기록을 폰에서 지운다. 되돌릴 수 없다.</p><div class="stack"><button class="btn danger" data-act="caldelok" data-date="' + esc(d) + '">지운다</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+  }
+  async function act(a, el, ds) {
+    const R = WM.mods.rec;
+    if (a === 'calmon') { S.cal.month = shiftMonth(S.cal.month, +ds.v); ui.render(); return true; }
+    if (a === 'caltoday') { S.cal.month = core.todayKST().slice(0, 7); S.cal.sel = core.todayKST(); ui.render(); return true; }
+    if (a === 'calsel') { S.cal.sel = ds.date; if (ds.date.slice(0, 7) !== S.cal.month) S.cal.month = ds.date.slice(0, 7); ui.render(); return true; }
+    if (a === 'caledit') {
+      if (S.rec.exs.length && !(S.rec.mode === 'edit' && S.rec.date === ds.date)) { ui.toast('하던 기록이 있다. 먼저 저장하거나 버린다'); ui.goTab('rec'); return true; }
+      R.loadEdit(ds.date); S.mode = 'session'; ui.goTab('rec'); return true;
+    }
+    if (a === 'caladd') { if (R.startNew(ds.date)) { S.mode = 'session'; } ui.goTab('rec'); return true; }
+    if (a === 'caldel') { ui.openSheet('caldel', { date: ds.date }); return true; }
+    if (a === 'caldelok') { await ui.deleteWorkout(ds.date); ui.closeSheet(); ui.render(); ui.toast('지웠다'); return true; }
+    return false;
+  }
+  WM.mods.cal = { html, act, sheets: { caldel: delSheetHtml } };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

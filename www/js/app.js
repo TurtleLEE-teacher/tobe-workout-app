@@ -1,6 +1,7 @@
-/* 운동멱살 app.js: 화면(홈, 기록, 리포트, 설정)과 저장 흐름.
- * 1단계: 붙여넣기와 빠른 입력, 노션 대조 저장, 이번 주 게이지.
- * 2단계 앞당김(2026-12-17): 식단멱살 홈 틀(날짜 줄, 캐릭터 카드), 몸 등급 6단계와 주간 점수, 리포트 차트, 이번 주 쉴, 열 때 노션 자동 가져오기. */
+/* 운동멱살 app.js: 앱 뼈대(상태, 아래 바 5개, 홈, 리포트, 점수 계산 시트, 저장 흐름, 노션 연결).
+ * 1단계: 붙여넣기, 노션 대조 저장. 2단계 앞당김(2026-12-17): 홈 캐릭터 카드, 리포트 차트, 쉼, 열 때 자동 가져오기.
+ * v2(2026-12-18): 주간 100점(부위 볼륨 60, 꾸준함 20, 성장 10, 균형 10), 몸 등급은 지난 두 주 평균.
+ * 기록(rec.js), 캘린더(cal.js), 마이(my.js)는 따로 두고 WM.ui 로 이 파일의 도구를 쓴다. */
 (function (root) {
   'use strict';
   const WM = root.WM;
@@ -13,29 +14,36 @@
   const mdLabel = (d) => (+d.slice(5, 7)) + '월 ' + (+d.slice(8, 10)) + '일';
   const toNum = (v) => { const n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : null; };
   const nonEmpty = (s) => String(s || '').trim().length > 0;
+  const svg = (d, extra) => '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>';
 
   const ICON = {
-    home: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>',
-    rec: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
-    report: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>',
-    gear: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.6a7 7 0 0 0-2 1.2l-2.3-1-2 3.5 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.5 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.6a7 7 0 0 0 2-1.2l2.3 1 2-3.5-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>',
-    close: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    home: svg('<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>'),
+    cal: svg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+    plus: svg('<path d="M12 5v14M5 12h14"/>', ' stroke-width="2.6"'),
+    report: svg('<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>'),
+    my: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'),
+    close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    left: svg('<path d="M15 5l-7 7 7 7"/>'),
+    right: svg('<path d="M9 5l7 7-7 7"/>'),
+    check: svg('<path d="M5 12l5 5 9-10"/>', ' stroke-width="3"'),
   };
 
+  const PROF0 = { sex: 'm', costume: 't', parts: ['하체', '가슴', '등'], sets: 10, days: 3, rest: 90 };
   const S = {
-    tab: 'home', mode: 'paste',
+    tab: 'home', mode: 'session',
     workouts: [], aliases: {}, parts: {}, goals: [], outbox: [], configured: false,
     paste: { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false },
-    quick: { date: '', exercises: [] },
     extras: { futsal: false, km: '', min: '', steps: '' },
     sheet: null, sheetData: null, busy: false, importMsg: '', healthMsg: '', apiBase: '',
-    rest: [], syncing: false,
+    rest: [], syncing: false, prof: { ...PROF0 }, routines: [], myEx: [], dataVer: 0,
+    cal: { month: '', sel: '' },
   };
-  // 몸 등급(R3): 점수는 2026-09-28 주부터 쌓는다(11주 시뮬레이션과 같은 시작). 등급은 지난 주 결산 점수로 정한다
-  const SCORE_START = '2026-09-28';
   const LEVELS = ['비실이', '말랑이', '보통이', '탄탄이', '근육이', '몸짱'];
-  const KEY3 = ['하체', '가슴', '등'];
-  const levelOf = (score) => core.THRESHOLDS.filter((t) => score >= t).length; // 1~6
+  // 캐릭터 그림: img/char/{성별}{등급}{옷}.webp. 아직 없는 묶음은 남자 기본 티로 보인다
+  const CHAR_READY = { mt: true };
+  const charSrc = (lv) => { const k = S.prof.sex + S.prof.costume; const [s, c] = CHAR_READY[k] ? [S.prof.sex, S.prof.costume] : ['m', 't']; return 'img/char/' + s + lv + c + '.webp'; };
+  // 점수 신호등(식단멱살과 같다): 90 초록, 80 연두, 70 노랑, 60 주황, 60 미만 빨강
+  const signal = (v) => (v >= 90 ? 'good' : v >= 80 ? 'lgood' : v >= 70 ? 'mid' : v >= 60 ? 'orng' : 'bad');
 
   // ---------- 불러오기 ----------
   async function loadAll() {
@@ -46,9 +54,14 @@
     S.goals = await store.getSetting('goals', []);
     S.rest = await store.getSetting('restWeeks', []);
     S.apiBase = await store.getSetting('apiBase', '');
+    S.prof = { ...PROF0, ...(await store.getSetting('profile', {})) };
+    S.routines = await store.getSetting('routines', []);
+    S.myEx = await store.getSetting('myEx', []);
     S.configured = await api.configured();
+    touch();
   }
   const sortWorkouts = () => S.workouts.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  function touch() { S.dataVer++; }
 
   // ---------- 작은 도구 ----------
   let toastTimer = null;
@@ -59,66 +72,70 @@
     toastTimer = setTimeout(() => { t.hidden = true; }, ms || 3600);
   }
   const setsLine = (sets) => (sets || []).map((s) => {
-    if (s.km || (s.sec && !s.reps)) return [s.km ? s.km + 'km' : '', s.sec ? core.round1(s.sec / 60) + '분' : ''].filter(Boolean).join(' ');
-    return (s.kg ? core.fmtKg(s.kg) + 'kg×' : '맨몸×') + (s.reps || 0) + (s.type && s.type !== 'n' ? '(' + s.type.toUpperCase() + ')' : '');
+    if (s.km || (s.sec && !s.reps)) return [s.km ? s.km + 'km' : '', s.sec ? (s.sec < 120 && !s.km ? s.sec + '초' : core.round1(s.sec / 60) + '분') : ''].filter(Boolean).join(' ');
+    return (s.kg ? core.fmtKg(s.kg) + 'kg×' : '맨몸×') + (s.reps || 0) + (s.type === 'w' ? '(W)' : s.type && s.type !== 'n' ? '(' + s.type.toUpperCase() + ')' : '');
   }).join(', ');
   const optsHtml = (list, sel) => list.map((o) => '<option value="' + esc(o) + '"' + (o === sel ? ' selected' : '') + '>' + esc(o) + '</option>').join('');
+  // 부위 사전: 기본 종목 사전 위에 사용자가 고른 부위를 얹는다
+  const partDict = () => Object.assign({}, (WM.exdb && WM.exdb.PARTS) || {}, S.parts);
+  const isLiftDay = (w) => !!w && (w.exercises || []).some((e) => !core.isCardioExercise(e.name, e.sets) && (e.sets || []).some((s) => s.reps > 0));
 
-  function extrasCardio() {
-    const km = toNum(S.extras.km), min = toNum(S.extras.min), steps = toNum(S.extras.steps);
-    if (!km && !min && !steps) return null;
-    return { min: min || 0, sec: 0, km: km || 0, steps: steps || 0 };
+  // ---------- 점수 ----------
+  const scoreOpt = () => ({ parts: S.prof.parts, sets: S.prof.sets, days: S.prof.days, userDict: partDict() });
+  function historyMondays() {
+    const thisMon = core.mondayOf(core.todayKST());
+    let from = core.addDays(thisMon, -7 * 15);
+    const first = S.workouts.length ? core.mondayOf(S.workouts[0].date) : thisMon;
+    if (first > from) from = first;
+    const out = [];
+    for (let m = from; m <= thisMon; m = core.addDays(m, 7)) out.push(m);
+    return out;
   }
-  function buildRecord(w) {
-    const rec = core.toDayRecord(w, { userDict: S.parts, aliasDict: S.aliases, goalNames: S.goals });
-    return { ...rec, exercises: w.exercises };
+  let histCache = null, histKey = '';
+  // 지난 15주와 이번 주의 주간 점수, 그 주에 보이는 등급. 마지막이 이번 주(진행 중)
+  function history() {
+    const key = [S.dataVer, S.workouts.length, JSON.stringify(S.prof), S.rest.join(','), Object.keys(S.parts).length, core.todayKST()].join('|');
+    if (histCache && key === histKey) return histCache;
+    histKey = key;
+    histCache = core.scoreHistory(S.workouts, historyMondays(), scoreOpt(), S.rest);
+    return histCache;
   }
-  function currentWorkout() {
-    if (S.mode === 'paste') {
-      const p = S.paste.parsed;
-      if (!p) return null;
-      return { date: S.paste.date, time: S.paste.time, title: p.title, note: S.paste.note, hevyUrl: p.hevyUrl, exercises: p.exercises, cardio: extrasCardio(), futsal: S.extras.futsal, source: 'paste' };
+  function weekOf(monday) {
+    const h = history().find((x) => x.monday === monday);
+    return h || { ...core.weekScore100(S.workouts, monday, scoreOpt()), basis: null, level: null, lastTotal: null, rest: S.rest.includes(monday) };
+  }
+  // 이번 주에 더 하면 오르는 점수(큰 순)
+  function gainsOf(w) {
+    const out = [];
+    const per = 60 / w.parts.length;
+    for (const p of w.parts) { const k = w.goalSets - w.g[p]; if (k > 0) out.push({ t: p + ' ' + k + '세트', pts: Math.round((per * k) / w.goalSets) }); }
+    if (w.days < w.goalDays) out.push({ t: '하루 더', pts: Math.round(20 / w.goalDays) });
+    for (const p of w.others) if (w.g[p] < 3) out.push({ t: p + ' ' + (3 - w.g[p]) + '세트', pts: Math.round(10 / w.others.length) });
+    return out.filter((x) => x.pts > 0).sort((a, b) => b.pts - a.pts);
+  }
+  function coachOf(w) {
+    const lv = w.level;
+    if (w.rest) return { tone: 'rest', big: '쉼', unit: '이번 주', sub: '이번 주는 등급 평균에서 빠진다', bubble: '푹 쉬고 다음 주에 보자' };
+    const gs = gainsOf(w).slice(0, 3);
+    const todo = gs.length ? '남은 것: ' + gs.map((x) => x.t + ' +' + x.pts + '점').join(', ') : '이번 주 할 것을 다 채웠다';
+    const upCut = core.LV_CUT[lv];
+    if (upCut !== undefined) {
+      const need = core.needThisWeek(upCut, w.lastTotal);
+      if (need <= 100) {
+        if (w.total >= need) return { tone: 'good', big: LEVELS[lv], unit: '다음 주 승급 예정', sub: todo, bubble: '이대로 가면 ' + LEVELS[lv] };
+        return { tone: 'go', big: (need - w.total) + '점', unit: '더 따면 다음 주 ' + LEVELS[lv], sub: todo, bubble: LEVELS[lv] + '까지 ' + (need - w.total) + '점' };
+      }
     }
-    const q = S.quick;
-    const exs = q.exercises.map((e) => ({ name: e.name, note: '', sets: e.sets.filter((s) => toNum(s.reps) > 0).map((s) => ({ kg: toNum(s.kg), reps: Math.round(toNum(s.reps)), sec: null, km: null, type: s.type || 'n' })) })).filter((e) => e.sets.length);
-    return { date: q.date, time: q.date === core.todayKST() ? core.nowKST().time : '', title: '빠른 입력', note: '', hevyUrl: '', exercises: exs, cardio: extrasCardio(), futsal: S.extras.futsal, source: 'quick' };
+    const keep = core.needThisWeek(core.LV_CUT[lv - 1], w.lastTotal);
+    if (w.total >= keep) return { tone: 'good', big: w.total + '점', unit: '이번 주, 등급을 지킨다', sub: todo, bubble: '이번 주 잘하고 있다' };
+    return { tone: 'bad', big: (keep - w.total) + '점', unit: '더 따야 ' + LEVELS[lv - 1] + '를 지킨다', sub: todo, bubble: '이러다 내려간다' };
   }
-  function hasContent(w) { return !!w && !!w.date && (w.exercises.length > 0 || !!w.cardio || w.futsal); }
 
   // ---------- 홈 ----------
-  function barHtml(label, v, kind) {
-    const pct = Math.min(100, Math.round((v / 10) * 100));
-    const cls = kind === 'key' ? (v < 3 ? 'bad' : v >= 10 ? 'good' : '') : 'plain';
-    const val = kind === 'key' ? v + ' / 10' : String(v);
-    return '<div class="bar"><span class="lab">' + esc(label) + '</span><div class="track"><div class="fill ' + cls + '" style="width:' + pct + '%"></div></div><span class="val num">' + esc(val) + '</span></div>';
-  }
-  // ---------- 점수와 코치 ----------
-  const isLiftDay = (w) => !!w && (w.exercises || []).some((e) => !core.isCardioExercise(e.name, e.sets) && (e.sets || []).some((s) => s.reps > 0));
-  function scoreState() {
-    const thisMon = core.mondayOf(core.todayKST());
-    const mondays = [];
-    for (let m = SCORE_START; m <= thisMon; m = core.addDays(m, 7)) mondays.push(m);
-    const weeks = core.buildWeeks(S.workouts, mondays, S.parts).map((w) => ({ ...w, rest: S.rest.includes(w.monday) }));
-    const scores = core.weekScores(weeks);
-    const cur = scores[scores.length - 1];
-    const base = scores.length > 1 ? scores[scores.length - 2].score : 0; // 지난 주까지 결산된 점수
-    return { weeks, scores, cur, base, level: levelOf(base), gauge: weeks[weeks.length - 1].gauge || {} };
-  }
-  function coachOf(st) {
-    const g = st.gauge, base = st.base, lv = st.level;
-    const nextName = LEVELS[lv] || '';
-    const upNext = lv < 6 && base + 1 >= core.THRESHOLDS[lv];
-    if (st.cur.rest) return { tone: 'rest', big: '이번 주는 쉴', unit: '', sub: '점수 ' + base + '점 그대로 간다', bubble: '푹 쉬고 다음 주에 보자' };
-    const sum = KEY3.reduce((a, p) => a + Math.min(10, g[p] || 0), 0);
-    const low = KEY3.filter((p) => (g[p] || 0) < 3).map((p) => [p, 3 - (g[p] || 0)]);
-    const room = KEY3.filter((p) => (g[p] || 0) < 10).sort((a, b) => (g[a] || 0) - (g[b] || 0)).map((p) => p + ' ' + (10 - (g[p] || 0)));
-    if (low.length) {
-      const n = low.reduce((a, x) => a + x[1], 0);
-      return { tone: 'bad', big: n + '세트', unit: '더 하면 감점을 피한다', sub: low.map(([p, k]) => p + ' ' + k).join(', ') + '세트가 모자라다(부위별 3세트 미만이면 감점)', bubble: low[0][0] + ' 좀 하자. 말랑해진다' };
-    }
-    if (sum < 15) return { tone: 'mid', big: (15 - sum) + '세트', unit: '더 하면 감점을 피한다', sub: '남은 것: ' + room.join(', ') + '세트', bubble: '조금만 더 하면 된다' };
-    if (sum < 24) return { tone: 'go', big: (24 - sum) + '세트', unit: '더 하면 +1점' + (upNext ? ', ' + nextName + ' 승급' : ''), sub: '남은 것: ' + room.join(', ') + '세트', bubble: upNext ? nextName + '까지 한 걸음' : '이번 주 채우면 +1점' };
-    return { tone: 'good', big: '+' + (st.cur.delta || 1) + '점', unit: '이번 주 확보' + (upNext ? ', ' + nextName + ' 승급 예정' : ''), sub: st.cur.growth ? '기록을 깨서 성장 보너스도 받았다' : '벤치, 스쿌트, 루마니안 중 하나 e1RM 기록을 깨면 +1점 더', bubble: '이번 주 잘하고 있다' };
+  function barHtml(label, v, goal, kind) {
+    const pct = Math.min(100, Math.round((v / goal) * 100));
+    const cls = kind === 'key' ? (v >= goal ? 'good' : v < goal * 0.3 ? 'bad' : '') : v >= goal ? 'good' : 'plain';
+    return '<div class="bar"><span class="lab">' + esc(label) + '</span><div class="track"><div class="fill ' + cls + '" style="width:' + pct + '%"></div></div><span class="val num">' + esc(v + ' / ' + goal) + '</span></div>';
   }
   function arcSvg(rate) {
     // 식단멱살 홈과 같은 아치 게이지. rate 0~1
@@ -131,47 +148,61 @@
     return '<svg class="arc" viewBox="0 0 300 190" aria-hidden="true"><path d="' + d + '" class="arc-t"/><path d="' + d + '" class="arc-f" stroke-dasharray="' + (len * f).toFixed(1) + ' ' + len.toFixed(1) + '"/></svg>';
   }
   const SWEAT = '<svg class="sweat" viewBox="0 0 120 60" aria-hidden="true"><path d="M14 8c4 7 7 11 7 15a7 7 0 0 1-14 0c0-4 3-8 7-15z"/><path d="M104 2c3 6 6 9 6 13a6 6 0 0 1-12 0c0-4 3-7 6-13z"/><path d="M92 30c3 5 5 8 5 11a5 5 0 0 1-10 0c0-3 2-6 5-11z"/></svg>';
+  const dayKind = (w) => (isLiftDay(w) ? 'lift' : core.isActiveDay(w) ? 'cardio' : '');
   function weekStripHtml(today) {
     const mon = core.mondayOf(today);
     let h = '<div class="week">';
     for (let i = 0; i < 7; i++) {
       const d = core.addDays(mon, i), w = S.workouts.find((x) => x.date === d);
-      const kind = isLiftDay(w) ? 'lift' : w && (w.futsal || w.cardio || (w.exercises || []).length) ? 'cardio' : '';
-      h += '<div class="day' + (d === today ? ' on' : '') + (d > today ? ' fut' : '') + '"><span class="dw">' + DOW[(i + 1) % 7] + '</span><span class="dd num">' + (+d.slice(8, 10)) + '</span><i class="dot ' + kind + '"></i></div>';
+      h += '<button class="day' + (d === today ? ' on' : '') + (d > today ? ' fut' : '') + '" data-act="gocal" data-date="' + d + '"><span class="dw">' + DOW[(i + 1) % 7] + '</span><span class="dd num">' + (+d.slice(8, 10)) + '</span><i class="dot ' + dayKind(w) + '"></i></button>';
     }
     return h + '</div>';
   }
-  function heroHtml(st, today) {
-    const lv = st.level, name = LEVELS[lv - 1], c = coachOf(st);
-    const g = st.gauge, sum = KEY3.reduce((a, p) => a + Math.min(10, g[p] || 0), 0);
-    const mon = core.mondayOf(today);
-    const days = S.workouts.filter((w) => w.date >= mon && w.date <= today && isLiftDay(w)).length;
-    const fut = core.weekFutsal(S.workouts, mon);
+  // 마지막으로 운동한 날부터 오늘까지 쉰 날 수(기록이 없으면 null)
+  function idleDays(today) {
+    for (let i = S.workouts.length - 1; i >= 0; i--) {
+      const w = S.workouts[i];
+      if (w.date <= today && core.isActiveDay(w)) return core.daysBetween ? core.daysBetween(w.date, today) : Math.round((Date.parse(today) - Date.parse(w.date)) / 86400000);
+    }
+    return null;
+  }
+  function heroHtml(w, today) {
+    const lv = w.level, name = LEVELS[lv - 1], c = coachOf(w);
     const trained = isLiftDay(S.workouts.find((x) => x.date === today));
-    const nextAt = core.THRESHOLDS[lv];
-    let h = '<div class="hero"><div class="between"><span class="hero-title">나의 몸</span><div class="chips"><span class="chip num">이번 주 ' + days + '일</span><span class="chip num">풋살 ' + fut + '/2</span></div></div>';
-    h += '<div class="stage"><div class="scoreball"><b class="num">' + st.base + '</b><span>점</span></div>' + arcSvg(sum / 30);
-    h += '<img class="char' + (trained ? ' pump' : '') + '" src="img/char/W' + lv + '.webp" alt="' + esc(name) + '" width="150" height="220">' + (trained ? SWEAT : '') + '</div>';
-    h += '<div class="bubble">' + esc(trained ? '오늘 펌핑 됐다' : c.bubble) + '</div>';
-    h += '<div class="lvname">' + esc(name) + '</div>';
+    const idle = idleDays(today);
+    const limp = !trained && idle !== null && idle > 4; // 4일 넘게 쉬면 흐물
+    const fut8 = S.workouts.some((x) => x.futsal && x.date >= core.addDays(today, -56));
+    let h = '<div class="hero"><div class="between"><span class="hero-title">나의 몸</span><div class="chips"><span class="chip num">이번 주 ' + w.days + '/' + w.goalDays + '일</span>' + (fut8 ? '<span class="chip num">풋살 ' + core.weekFutsal(S.workouts, w.monday) + '</span>' : '') + '</div></div>';
+    h += '<div class="stage"><button class="scoreball sc-' + signal(w.total) + '" data-act="score" data-m="' + w.monday + '" aria-label="점수 계산 보기"><b class="num">' + w.total + '</b><span>이번 주</span></button>' + arcSvg(w.total / 100);
+    h += '<img class="char' + (trained ? ' pump' : limp ? ' limp' : '') + '" src="' + charSrc(lv) + '" alt="' + esc(name) + '" width="150" height="220">' + (trained ? SWEAT : '') + '</div>';
+    h += '<div class="bubble">' + esc(trained ? '오늘 펌핑 됐다' : limp ? idle + '일째 쉬는 중이다. 몸이 흐물해진다' : c.bubble) + '</div>';
+    h += '<div class="lvname">' + esc(name) + (w.basis !== null ? ' (지난 두 주 평균 ' + w.basis + '점)' : '') + '</div>';
     h += '<div class="hero-big ' + c.tone + '"><b class="num">' + esc(c.big) + '</b> ' + esc(c.unit) + '</div>';
     h += '<div class="hero-sub">' + esc(c.sub) + '</div>';
     h += '<div class="ladder">' + LEVELS.map((n, i) => '<div class="step' + (i + 1 < lv ? ' past' : i + 1 === lv ? ' on' : '') + '"><i></i><span>' + esc(n) + '</span></div>').join('') + '</div>';
-    h += '<div class="between hero-foot"><span class="small">' + (nextAt === undefined ? '몸짱이다. 나쁜 주만 피하면 된다' : esc(LEVELS[lv]) + '까지 <b class="num">' + (nextAt - st.base) + '점</b>') + '</span>' + restBtnHtml(mon) + '</div></div>';
+    const nextAt = core.LV_CUT[lv];
+    h += '<div class="between hero-foot"><span class="small">' + (nextAt === undefined ? '몸짱이다. 평균 90점만 지키면 된다' : esc(LEVELS[lv]) + ': 두 주 평균 <b class="num">' + nextAt + '점</b>') + '</span>' + restBtnHtml(w.monday) + '</div></div>';
     return h;
   }
   function restBtnHtml(mon) {
     const on = S.rest.includes(mon);
-    if (on) return '<button class="chipbtn on" data-act="rest">쉴 풀기</button>';
+    if (on) return '<button class="chipbtn on" data-act="rest">쉼 풀기</button>';
     const recent = S.rest.some((m) => m < mon && m >= core.addDays(mon, -21));
-    return recent ? '<span class="xs muted">쉴은 4주에 1번</span>' : '<button class="chipbtn" data-act="rest">이번 주 쉴</button>';
+    return recent ? '<span class="xs muted">쉼은 4주에 1번</span>' : '<button class="chipbtn" data-act="rest">이번 주 쉼</button>';
   }
   async function toggleRest() {
     const mon = core.mondayOf(core.todayKST());
-    if (S.rest.includes(mon)) { S.rest = S.rest.filter((m) => m !== mon); toast('쉴을 풀었다. 이번 주도 점수에 들어간다'); }
-    else { S.rest = [...S.rest, mon].sort(); toast('이번 주는 쉴으로 둔다. 점수는 그대로다'); }
+    if (S.rest.includes(mon)) { S.rest = S.rest.filter((m) => m !== mon); toast('쉼을 풀었다. 이번 주도 등급 평균에 들어간다'); }
+    else { S.rest = [...S.rest, mon].sort(); toast('이번 주는 쉼으로 둔다. 등급 평균에서 빠진다'); }
     await store.setSetting('restWeeks', S.rest);
     render();
+  }
+  function partsCardHtml(w) {
+    let h = '<div class="card"><div class="between"><h2 style="margin:0">이번 주 부위 세트</h2><button class="link" data-act="score" data-m="' + w.monday + '">점수 계산</button></div>';
+    for (const p of w.parts) h += barHtml(p, w.g[p], w.goalSets, 'key');
+    if (w.others.length) h += '<div style="height:4px"></div>' + w.others.map((p) => barHtml(p, w.g[p], 3, 'plain')).join('');
+    h += '<p class="xs muted" style="margin:12px 0 0">' + esc(w.parts.join(', ')) + ': 주 ' + w.goalSets + '세트 목표. 다른 부위는 3세트씩 하면 균형 점수가 오른다. 본세트만 센다.</p></div>';
+    return h;
   }
   function recentHtml() {
     const list = S.workouts.filter(isLiftDay).slice(-3).reverse();
@@ -181,99 +212,121 @@
       const exs = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets));
       const sets = exs.reduce((a, e) => a + e.sets.filter((s) => s.reps > 0).length, 0);
       const vol = exs.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.kg || 0) * (s.reps || 0), 0), 0);
-      h += '<div class="rw"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="rw-n">' + esc(exs.slice(0, 3).map((e) => e.name).join(', ') + (exs.length > 3 ? ' 외 ' + (exs.length - 3) : '')) + '</div><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div></div></div>';
+      h += '<button class="rw" data-act="gocal" data-date="' + esc(w.date) + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="rw-n">' + esc(exs.slice(0, 3).map((e) => e.name).join(', ') + (exs.length > 3 ? ' 외 ' + (exs.length - 3) : '')) + '</div><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div></div></button>';
     }
     return h + '</div>';
   }
   function homeHtml() {
-    const today = core.todayKST(), monday = core.mondayOf(today), sunday = core.addDays(monday, 6);
-    const st = scoreState();
-    const g = st.gauge;
-    const sh = (g['어깨'] || 0) + (g['후면어깨'] || 0);
-    let h = '<div class="top"><h1>' + esc(mdLabel(today)) + ' (' + esc(dowOf(today)) + ')</h1><button class="iconbtn" data-act="settings" aria-label="설정">' + ICON.gear + '</button></div>';
+    const today = core.todayKST();
+    const H = history(), w = H[H.length - 1];
+    let h = '<div class="top"><h1>' + esc(mdLabel(today)) + ' (' + esc(dowOf(today)) + ')</h1></div>';
     h += weekStripHtml(today);
     const failed = S.outbox.filter((o) => o.state !== 'diff'), diffs = S.outbox.filter((o) => o.state === 'diff');
     if (failed.length) h += '<div class="card soft"><div class="between"><span class="small">노션에 못 보낸 기록 ' + failed.length + '건</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="flush">다시 보내기</button></div></div>';
     for (const d of diffs) h += '<div class="card soft"><div class="between"><span class="small">' + esc(mdLabel(d.date)) + ' 기록이 노션과 다르다</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="opendiff" data-date="' + esc(d.date) + '">대조하기</button></div></div>';
-    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '노션에서 지난 기록을 가져오는 중이다.' : S.configured ? '아직 기록이 없다. 기록 탭에서 Hevy 글을 붙여 넣는다.' : '설정에서 앱 키를 넣으면 노션 기록을 알아서 가져온다.') + '</p></div>';
-    h += heroHtml(st, today);
-    h += '<div class="card"><div class="between"><h2 style="margin:0">이번 주 본세트</h2><span class="small muted num">' + esc(mdLabel(monday) + ' ~ ' + mdLabel(sunday)) + '</span></div>';
-    h += barHtml('하체', g['하체'] || 0, 'key') + barHtml('가슴', g['가슴'] || 0, 'key') + barHtml('등', g['등'] || 0, 'key');
-    h += '<div style="height:4px"></div>' + barHtml('어깨', sh, 'plain') + barHtml('팔', g['팔'] || 0, 'plain') + barHtml('복근', g['복근'] || 0, 'plain');
-    h += '<p class="xs muted" style="margin:12px 0 0">하체, 가슴, 등은 주 10세트가 목표다. 어깨, 팔, 복근은 점수에 들어가지 않는다.</p></div>';
+    const draft = S.rec && S.rec.exs && S.rec.exs.length;
+    if (draft) h += '<div class="card soft"><div class="between"><span class="small">기록하던 운동이 있다(' + S.rec.exs.length + '종목)</span><button class="btn sm sub" style="width:auto;padding:0 16px" data-act="tab" data-v="rec">이어서</button></div></div>';
+    if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이다.' : '아직 기록이 없다. 아래 가운데 + 버튼으로 오늘 운동을 기록한다.') + '</p></div>';
+    h += heroHtml(w, today);
+    h += partsCardHtml(w);
     h += recentHtml();
     return h;
   }
 
+  // ---------- 점수 계산 시트 ----------
+  function scoreSheetHtml() {
+    const m = (S.sheetData && S.sheetData.monday) || core.mondayOf(core.todayKST());
+    const w = weekOf(m);
+    const thisWeek = m === core.mondayOf(core.todayKST());
+    const row = (title, v, max, body) => '<div class="sc-row"><div class="between"><b>' + title + '</b><span class="num"><b>' + v + '</b> / ' + max + '</span></div><div class="track"><div class="fill" style="width:' + Math.round((v / max) * 100) + '%"></div></div><div class="small muted">' + body + '</div></div>';
+    let h = '<div class="panel"><div class="top"><h1>점수 계산</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ICON.close + '</button></div>';
+    h += '<div class="card"><div class="between"><div><div class="small muted">' + esc(mdLabel(m) + ' ~ ' + mdLabel(core.addDays(m, 6))) + (thisWeek ? ', 진행 중' : '') + '</div><div class="big num">' + w.total + '점</div></div><span class="pill ' + (w.rest ? '' : signal(w.total)) + '">' + (w.rest ? '쉼 주' : esc(LEVELS[core.level100(w.total) - 1]) + ' 수준') + '</span></div>';
+    const partLines = w.parts.map((p) => esc(p) + ' ' + w.g[p] + ' / ' + w.goalSets + '세트: ' + core.round1(w.partPts[p]) + '점').join('<br>');
+    h += row('부위 볼륨', w.vol, 60, '목표 부위 ' + w.parts.length + '개에 60점을 똑같이 나눈다.<br>' + partLines);
+    h += row('꾸준함', w.cons, 20, '운동한 날 ' + w.days + '일 / 목표 ' + w.goalDays + '일. 유산소, 풋살만 한 날도 센다.');
+    let gl = '자주 하는 종목 4개가 지난 4주 최고를 넘으면 10점, 같은 무게에서 횟수만 늘면 5점.';
+    if (w.prs.length) gl = w.prs.map((p) => esc(p.name) + ' 추정 1RM ' + p.from + ' → ' + p.to + 'kg').join('<br>');
+    else if (w.repPrs.length) gl = w.repPrs.map((p) => esc(p.name) + ' ' + (p.kg ? core.fmtKg(p.kg) + 'kg' : '맨몸') + ' ' + p.from + ' → ' + p.to + '회').join('<br>');
+    h += row('성장', w.growth, 10, gl);
+    h += row('균형', w.bal, 10, w.others.length ? '목표 밖 부위를 3세트 이상 한 비율.<br>' + w.others.map((p) => esc(p) + ' ' + w.g[p] + '세트' + (w.g[p] >= 3 ? '' : ' (모자람)')).join(', ') : '모든 부위가 목표라 균형은 10점이다.');
+    h += '</div>';
+    h += '<div class="card soft"><div class="small">' + (w.basis !== null && w.basis !== undefined ? '이 주 몸 등급: <b>' + esc(LEVELS[w.level - 1]) + '</b> (지난 두 주 평균 ' + w.basis + '점)<br>' : '') + '등급은 지난 두 주 평균 점수로 정한다. 30 말랑이, 45 보통이, 60 탄탄이, 75 근육이, 90 몸짱. 쉼 주는 평균에서 뺀다.</div>';
+    if (thisWeek) { const gs = gainsOf(w).slice(0, 4); if (gs.length) h += '<div class="small" style="margin-top:8px">이번 주 더 할 것: ' + esc(gs.map((x) => x.t + ' +' + x.pts + '점').join(', ')) + '</div>'; }
+    h += '</div></div>';
+    return h;
+  }
+
   // ---------- 리포트 ----------
+  const CW = 340;
+  const mmdd = (d) => (+d.slice(5, 7)) + '/' + (+d.slice(8, 10));
   function reportHtml() {
     const monday = core.mondayOf(core.todayKST());
     const rows = [];
     for (let i = 0; i < 8; i++) {
       const m = core.addDays(monday, -7 * i);
-      const g = core.weekGauge(S.workouts, m, S.parts);
-      rows.push({ m, g, sh: (g['어깨'] || 0) + (g['후면어깨'] || 0) });
+      rows.push({ m, g: core.six(core.weekGauge(S.workouts, m, partDict())) });
     }
-    const cell = (v, key) => '<td class="num ' + (key ? (v < 3 ? 'low' : v >= 10 ? 'full' : '') : '') + '">' + v + '</td>';
-    let h = '<div class="top"><h1>리포트</h1></div>' + scoreChartHtml() + setsChartHtml(rows.slice().reverse()) + e1rmChartHtml() + '<div class="card"><h2>부위별 본세트 표</h2><table class="tbl"><thead><tr><th>주(월요일)</th><th>하체</th><th>가슴</th><th>등</th><th>어깨</th><th>팔</th><th>복근</th></tr></thead><tbody>';
-    for (const r of rows) h += '<tr><td class="num">' + esc(r.m.slice(5).replace('-', '/')) + '</td>' + cell(r.g['하체'] || 0, 1) + cell(r.g['가슴'] || 0, 1) + cell(r.g['등'] || 0, 1) + cell(r.sh) + cell(r.g['팔'] || 0) + cell(r.g['복근'] || 0) + '</tr>';
-    h += '</tbody></table><p class="xs muted" style="margin:12px 0 0">본세트는 그 종목 그날 최고 무게의 90% 미만인 앞쪽 세트(워밍업)를 뺀 수다.</p></div>';
+    const goals = S.prof.parts;
+    const cell = (v, p) => '<td class="num ' + (goals.includes(p) ? (v < S.prof.sets * 0.3 ? 'low' : v >= S.prof.sets ? 'full' : '') : '') + '">' + v + '</td>';
+    let h = '<div class="top"><h1>리포트</h1></div>' + scoreChartHtml() + setsChartHtml(rows.slice().reverse()) + e1rmChartHtml() + prListHtml();
+    h += '<div class="card"><h2>부위별 본세트 표</h2><table class="tbl"><thead><tr><th>주(월요일)</th>' + core.SIX.map((p) => '<th>' + p + '</th>').join('') + '</tr></thead><tbody>';
+    for (const r of rows) h += '<tr><td class="num">' + esc(mmdd(r.m)) + '</td>' + core.SIX.map((p) => cell(r.g[p], p)).join('') + '</tr>';
+    h += '</tbody></table><p class="xs muted" style="margin:12px 0 0">본세트는 그 종목 그날 최고 무게의 90% 미만인 앞쪽 세트(워밍업)를 뺀 수다. 어깨는 후면어깨를 더한 값이다.</p></div>';
     return h;
   }
-  // 차트: 폭 340 기준 SVG. 글자는 12px
-  const CW = 340;
-  const mmdd = (d) => (+d.slice(5, 7)) + '/' + (+d.slice(8, 10));
   function scoreChartHtml() {
-    const st = scoreState(), sc = st.scores;
+    const sc = history().slice(-12);
     if (!sc.length) return '';
-    const H = 200, L = 52, R = 12, T = 12, B = 24, maxY = Math.max(16, ...sc.map((s) => s.score + 1)); // 몸짱(15점) 선까지 늘 보인다
-    const x = (i) => L + (sc.length === 1 ? 0 : (i * (CW - L - R)) / (sc.length - 1));
-    const y = (v) => T + (H - T - B) * (1 - v / maxY);
-    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="주간 점수 흐름">';
-    // 등급 선과 이름. 글자가 격치면(14px 안) 아래 이름은 뺀다
-    let lastY = Infinity;
-    core.THRESHOLDS.forEach((t, i) => {
-      if (t > maxY) return;
-      const ty = y(t);
-      s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + ty.toFixed(1) + '" y2="' + ty.toFixed(1) + '" class="grid"/>';
-      const next = core.THRESHOLDS[i + 1];
-      if (next !== undefined && next <= maxY && ty - y(next) < 14) return;
-      if (lastY - ty < 14) return;
-      s += '<text x="' + (L - 6) + '" y="' + (ty + 4).toFixed(1) + '" class="lab" text-anchor="end">' + LEVELS[i] + '</text>';
-      lastY = ty;
+    const H = 200, L = 52, R = 12, T = 12, B = 24;
+    const y = (v) => T + (H - T - B) * (1 - v / 100);
+    const gw = (CW - L - R) / sc.length, bw = Math.min(16, gw - 6);
+    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="주간 점수">';
+    core.LV_CUT.forEach((t, i) => {
+      if (!t) return;
+      s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + y(t).toFixed(1) + '" y2="' + y(t).toFixed(1) + '" class="grid"/><text x="' + (L - 6) + '" y="' + (y(t) + 4).toFixed(1) + '" class="lab" text-anchor="end">' + LEVELS[i] + '</text>';
     });
-    let d = '';
-    sc.forEach((p, i) => { const px = x(i).toFixed(1), py = y(p.score).toFixed(1); d += (i ? ' H' + px + ' V' + py : 'M' + px + ' ' + py); });
-    s += '<path d="' + d + '" class="ln"/>';
-    sc.forEach((p, i) => { const last = i === sc.length - 1; s += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(p.score).toFixed(1) + '" r="' + (last ? 5 : 3) + '" class="' + (last ? 'pt now' : 'pt') + '"/>'; });
-    [0, Math.floor((sc.length - 1) / 2), sc.length - 1].filter((v, i, a) => a.indexOf(v) === i).forEach((i) => { s += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="' + (i === 0 ? 'start' : i === sc.length - 1 ? 'end' : 'middle') + '">' + mmdd(sc[i].monday) + '</text>'; });
+    sc.forEach((w, i) => {
+      const bx = L + i * gw + (gw - bw) / 2, last = i === sc.length - 1;
+      s += '<rect x="' + (L + i * gw).toFixed(1) + '" y="' + T + '" width="' + gw.toFixed(1) + '" height="' + (H - T - B) + '" class="hit" data-act="score" data-m="' + w.monday + '"/>';
+      if (w.rest) s += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (y(0) - 4).toFixed(1) + '" class="lab" text-anchor="middle">쉼</text>';
+      else s += '<rect x="' + bx.toFixed(1) + '" y="' + y(w.total).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, y(0) - y(w.total)).toFixed(1) + '" rx="3" class="sc-' + signal(w.total) + (last ? ' now' : '') + '" data-act="score" data-m="' + w.monday + '"/>';
+      if (i % 3 === 0 || last) s += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="middle">' + mmdd(w.monday) + '</text>';
+    });
+    const pts = sc.map((w, i) => (w.basis !== null ? [L + i * gw + gw / 2, y(w.basis)] : null)).filter(Boolean);
+    if (pts.length > 1) s += '<path d="' + pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ') + '" class="ln2"/>';
     s += '</svg>';
     const cur = sc[sc.length - 1];
-    return '<div class="card"><div class="between"><h2 style="margin:0">몸 등급 흐름</h2><span class="small muted">' + esc(LEVELS[st.level - 1]) + ' <b class="num" style="color:var(--ink)">' + st.base + '점</b></span></div>' + s + '<p class="xs muted" style="margin:8px 0 0">마지막 점은 이번 주가 지금 끝난다면 ' + cur.score + '점(' + (cur.delta > 0 ? '+' + cur.delta : cur.delta < 0 ? String(cur.delta) : '변동 없음') + ')이다. 점수는 9월 28일 주부터 쌔는다.</p></div>';
+    return '<div class="card"><div class="between"><h2 style="margin:0">주간 점수</h2><span class="small muted">' + esc(LEVELS[cur.level - 1]) + (cur.basis !== null ? ' <b class="num" style="color:var(--ink)">' + cur.basis + '점</b>' : '') + '</span></div><div class="legend" style="margin-top:8px"><span><i class="sc-good"></i>막대: 그 주 점수</span><span><i class="ln2"></i>선: 등급 기준(두 주 평균)</span></div>' + s + '<p class="xs muted" style="margin:8px 0 0">마지막 흐린 막대는 진행 중인 이번 주(' + cur.total + '점)다. 막대를 누르면 그 주 점수 계산을 본다.</p></div>';
   }
   function setsChartHtml(rows) {
-    const H = 170, L = 24, R = 8, T = 12, B = 24, maxY = Math.max(12, ...rows.map((r) => Math.max(r.g['하체'] || 0, r.g['가슴'] || 0, r.g['등'] || 0)));
+    const goals = S.prof.parts.slice(0, 4), gs = S.prof.sets;
+    const H = 170, L = 24, R = 8, T = 12, B = 24, maxY = Math.max(gs + 2, ...rows.map((r) => Math.max(...goals.map((p) => r.g[p] || 0))));
     const y = (v) => T + (H - T - B) * (1 - v / maxY);
-    const gw = (CW - L - R) / rows.length, bw = Math.min(10, (gw - 6) / 3);
-    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="최근 8주 하체, 가슴, 등 본세트">';
-    s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + y(10).toFixed(1) + '" y2="' + y(10).toFixed(1) + '" class="goal"/><text x="' + (L - 4) + '" y="' + (y(10) + 4).toFixed(1) + '" class="lab" text-anchor="end">10</text>';
+    const n = goals.length, gw = (CW - L - R) / rows.length, bw = Math.min(10, (gw - 6) / n);
+    let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="최근 8주 목표 부위 본세트">';
+    s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + y(gs).toFixed(1) + '" y2="' + y(gs).toFixed(1) + '" class="goal"/><text x="' + (L - 4) + '" y="' + (y(gs) + 4).toFixed(1) + '" class="lab" text-anchor="end">' + gs + '</text>';
     rows.forEach((r, i) => {
-      KEY3.forEach((p, k) => {
-        const v = r.g[p] || 0, bx = L + i * gw + (gw - bw * 3 - 4) / 2 + k * (bw + 2);
-        s += '<rect x="' + bx.toFixed(1) + '" y="' + y(v).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, H - B - y(v)).toFixed(1) + '" rx="2" class="b' + k + (v < 3 ? ' low' : '') + '"/>';
+      goals.forEach((p, k) => {
+        const v = r.g[p] || 0, bx = L + i * gw + (gw - bw * n - 2 * (n - 1)) / 2 + k * (bw + 2);
+        s += '<rect x="' + bx.toFixed(1) + '" y="' + y(v).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, H - B - y(v)).toFixed(1) + '" rx="2" class="b' + k + (v < gs * 0.3 ? ' low' : '') + '"/>';
       });
       if (i % 2 === 1 || i === rows.length - 1) s += '<text x="' + (L + i * gw + gw / 2).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="middle">' + mmdd(r.m) + '</text>';
     });
     s += '</svg>';
-    return '<div class="card"><h2>최근 8주 본세트</h2><div class="legend"><span><i class="b0"></i>하체</span><span><i class="b1"></i>가슴</span><span><i class="b2"></i>등</span><span class="muted">점선 10세트 목표</span></div>' + s + '</div>';
+    return '<div class="card"><h2>최근 8주 목표 부위 본세트</h2><div class="legend">' + goals.map((p, k) => '<span><i class="b' + k + '"></i>' + esc(p) + '</span>').join('') + '<span class="muted">점선 ' + gs + '세트 목표</span></div>' + s + '</div>';
   }
   function e1rmChartHtml() {
     const thisMon = core.mondayOf(core.todayKST());
     const mondays = [];
     for (let i = 15; i >= 0; i--) mondays.push(core.addDays(thisMon, -7 * i));
-    const bests = mondays.map((m) => core.weekBest(S.workouts, m));
-    const keys = [['벤치', '벤치프레스'], ['스쿌트', '스쿌트'], ['루마니안', '루마니안']];
-    const vals = bests.flatMap((b) => keys.map(([k]) => b[k]).filter((v) => v > 0));
+    // 많이 한 종목 3개. 가장 무거운 종목의 절반이 안 되는 종목은 빼서 선이 눌리지 않게 한다
+    let lifts = core.topLifts(S.workouts, mondays[0], 5);
+    if (!lifts.length) return '';
+    let series = lifts.map((l) => core.e1rmSeries(S.workouts, l.key, mondays));
+    const top = Math.max(0, ...series.map((sr) => Math.max(0, ...sr.filter((v) => v > 0))));
+    const keep = series.map((sr) => Math.max(0, ...sr.filter((v) => v > 0)) >= top * 0.5);
+    lifts = lifts.filter((l, i) => keep[i]).slice(0, 3); series = series.filter((sr, i) => keep[i]).slice(0, 3);
+    const vals = series.flat().filter((v) => v > 0);
     if (!vals.length) return '';
     const H = 170, L = 32, R = 8, T = 12, B = 24, lo = Math.floor(Math.min(...vals) / 10) * 10, hi = Math.ceil(Math.max(...vals) / 10) * 10 || lo + 10;
     const x = (i) => L + (i * (CW - L - R)) / (mondays.length - 1);
@@ -281,19 +334,39 @@
     let s = '<svg class="chart" viewBox="0 0 ' + CW + ' ' + H + '" role="img" aria-label="최근 16주 추정 1RM">';
     [lo, hi].forEach((v) => { s += '<line x1="' + L + '" x2="' + (CW - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="grid"/><text x="' + (L - 4) + '" y="' + (y(v) + 4).toFixed(1) + '" class="lab" text-anchor="end">' + v + '</text>'; });
     const legend = [];
-    keys.forEach(([k, label], ki) => {
-      const pts = bests.map((b, i) => (b[k] > 0 ? [x(i), y(b[k]), b[k]] : null)).filter(Boolean);
+    series.forEach((ser, ki) => {
+      const pts = ser.map((v, i) => (v > 0 ? [x(i), y(v), v] : null)).filter(Boolean);
       if (!pts.length) return;
       s += '<path d="' + pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ') + '" class="e' + ki + '"/>';
-      pts.forEach((p) => { s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" class="e' + ki + ' dotc"/>'; });
-      legend.push('<span><i class="e' + ki + '"></i>' + label + ' <b class="num">' + Math.round(pts[pts.length - 1][2]) + 'kg</b></span>');
+      pts.forEach((p) => { s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" class="e' + ki + '"/>'; });
+      legend.push('<span><i class="e' + ki + '"></i>' + esc(lifts[ki].name) + ' <b class="num">' + Math.round(pts[pts.length - 1][2]) + 'kg</b></span>');
     });
     [0, 8, 15].forEach((i) => { s += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" class="lab" text-anchor="' + (i === 0 ? 'start' : i === 15 ? 'end' : 'middle') + '">' + mmdd(mondays[i]) + '</text>'; });
     s += '</svg>';
-    return '<div class="card"><h2>추정 1RM (주별 최고)</h2><div class="legend">' + legend.join('') + '</div>' + s + '<p class="xs muted" style="margin:8px 0 0">3~12회 세트로 계산한다(무게 × (1 + 횟수/30)). 성장 보너스는 이 값이 지난 4주 최고를 넘을 때다.</p></div>';
+    return '<div class="card"><h2>추정 1RM (주별 최고)</h2><div class="legend">' + legend.join('') + '</div>' + s + '<p class="xs muted" style="margin:8px 0 0">최근 16주 무게를 단 날이 많은 종목이다. 3~12회 세트로 계산한다(무게 × (1 + 횟수/30)).</p></div>';
+  }
+  function prListHtml() {
+    const ev = core.prTimeline(S.workouts).slice(-8).reverse();
+    if (!ev.length) return '';
+    return '<div class="card"><h2>1RM 신기록</h2>' + ev.map((e) => '<div class="pr"><span class="small muted num">' + esc(mmdd(e.date)) + '</span><span class="grow">' + esc(e.name) + '</span><span class="num small">' + core.fmtKg(e.kg) + 'kg×' + e.reps + '</span><b class="num">' + e.e1 + 'kg</b></div>').join('') + '<p class="xs muted" style="margin:8px 0 0">추정 1RM 이 그 종목 이전 최고를 넘은 날이다.</p></div>';
   }
 
-  // ---------- 기록: 공통 ----------
+  // ---------- 다른 앱 기록 붙여넣기 ----------
+  function extrasCardio(x) {
+    const km = toNum(x.km), min = toNum(x.min), steps = toNum(x.steps);
+    if (!km && !min && !steps) return null;
+    return { min: min || 0, sec: 0, km: km || 0, steps: steps || 0 };
+  }
+  function buildRecord(w) {
+    const rec = core.toDayRecord(w, { userDict: partDict(), aliasDict: S.aliases, goalNames: S.goals });
+    return { ...rec, exercises: w.exercises };
+  }
+  function pasteWorkout() {
+    const p = S.paste.parsed;
+    if (!p) return null;
+    return { date: S.paste.date, time: S.paste.time, title: p.title, note: S.paste.note, hevyUrl: p.hevyUrl, exercises: p.exercises, cardio: extrasCardio(S.extras), futsal: S.extras.futsal, source: 'paste' };
+  }
+  const hasContent = (w) => !!w && !!w.date && (w.exercises.length > 0 || !!w.cardio || w.futsal);
   function extrasHtml() {
     return '<div class="card"><h2>풋살, 유산소</h2>' +
       '<label class="row" style="min-height:44px"><input type="checkbox" data-in="futsal"' + (S.extras.futsal ? ' checked' : '') + '><span>풋살을 했다</span></label>' +
@@ -302,7 +375,7 @@
       '<label class="field grow"><span>보행수</span><input class="inp sm" inputmode="numeric" data-in="steps" value="' + esc(S.extras.steps) + '"></label></div></div>';
   }
   function summaryHtml() {
-    const w = currentWorkout();
+    const w = pasteWorkout();
     if (!hasContent(w)) return '';
     const rec = buildRecord(w);
     let h = '<div class="card"><h2>저장될 내용</h2><div class="stack small">';
@@ -313,14 +386,11 @@
     if (rec.absTotal) h += '<div>복근 횟수 합: <span class="num">' + rec.absTotal + '</span>회</div>';
     if (rec.cardio.min || rec.cardio.km) h += '<div>유산소: <span class="num">' + (rec.cardio.min ? rec.cardio.min + '분 ' : '') + (rec.cardio.km ? rec.cardio.km + 'km' : '') + '</span></div>';
     if (rec.newGoals.length && S.goals.length) h += '<div class="warn" style="color:#a86b00">새 운동 목표로 만든다: ' + esc(rec.newGoals.join(', ')) + '</div>';
-    const local = S.workouts.find((x) => x.date === rec.date);
-    if (local) h += '<div class="warn">이 날 폰에 기록이 이미 있다. 저장하면 덮어쓴다.</div>';
+    if (S.workouts.find((x) => x.date === rec.date)) h += '<div class="warn">이 날 폰에 기록이 이미 있다. 저장하면 덮어쓴다.</div>';
     h += '</div></div>';
     return h;
   }
   function renderSummary() { const el = $('#sumOut'); if (el) el.innerHTML = summaryHtml(); }
-
-  // ---------- 기록: 붙여넣기 ----------
   function reparse() {
     const prev = S.paste.parsed;
     const p = core.parseHevy(S.paste.raw);
@@ -334,23 +404,22 @@
     const isCardio = core.isCardioExercise(ex.name, ex.sets);
     let h = '<div class="ex"><div class="between"><span class="nm">' + esc(ex.name) + '</span>';
     if (isCardio) h += '<span class="tag">유산소 종목</span></div>';
-    else {
-      const part = core.partOf(ex.name, S.parts);
-      h += '<select class="inp sm" style="width:auto" data-part="' + esc(ex.name) + '" aria-label="부위">' + optsHtml(core.PART_LIST, part) + '</select></div>';
-    }
+    else h += '<select class="inp sm" style="width:auto" data-part="' + esc(ex.name) + '" aria-label="부위">' + optsHtml(core.PART_LIST, core.partOf(ex.name, partDict())) + '</select></div>';
     h += '<div class="small muted num" style="margin-top:4px">' + esc(setsLine(ex.sets)) + '</div>';
     if (ex.note) h += '<div class="xs muted">메모: ' + esc(ex.note) + '</div>';
     if (!isCardio) {
       const vp = core.volumePreserve(ex.sets);
-      h += '<div class="small num" style="margin-top:4px">' + (vp.bodyweight ? '총 ' + vp.totalReps + '회' : '총 Volume ' + core.fmtInt(vp.volume) + 'kg, 평균 ' + core.fmtKg(vp.avgKg) + 'kg') + '</div>';
-      const mt = core.matchGoal(ex.name, S.goals, S.aliases);
-      h += '<div class="row" style="margin-top:8px"><span class="tag ' + (mt.name ? 'ok' : 'new') + '">' + (mt.name ? '연결' : '새 목표') + '</span><select class="inp sm grow" data-goal="' + esc(ex.name) + '" aria-label="운동 목표"><option value="">새 목표로 만들기</option>' + optsHtml(S.goals, mt.name || '') + '</select></div>';
+      h += '<div class="small num" style="margin-top:4px">' + (vp.bodyweight ? '총 ' + vp.totalReps + '회' : '총 볼륨 ' + core.fmtInt(vp.volume) + 'kg, 평균 ' + core.fmtKg(vp.avgKg) + 'kg') + '</div>';
+      if (S.configured) {
+        const mt = core.matchGoal(ex.name, S.goals, S.aliases);
+        h += '<div class="row" style="margin-top:8px"><span class="tag ' + (mt.name ? 'ok' : 'new') + '">' + (mt.name ? '연결' : '새 목표') + '</span><select class="inp sm grow" data-goal="' + esc(ex.name) + '" aria-label="운동 목표"><option value="">새 목표로 만들기</option>' + optsHtml(S.goals, mt.name || '') + '</select></div>';
+      }
     }
     return h + '</div>';
   }
   function pasteOutHtml() {
     const p = S.paste.parsed;
-    if (!nonEmpty(S.paste.raw)) return '<div class="empty">Hevy 앱에서 운동을 열고 「텍스트 복사」를 누른 뒤 여기에 붙여 넣는다.</div>';
+    if (!nonEmpty(S.paste.raw)) return '<div class="empty">운동 앱에서 운동 기록을 열고 「텍스트 복사」나 공유 글을 복사해 여기에 붙여 넣는다.</div>';
     if (!p) return '';
     let h = '';
     const editable = p.bad.filter((b) => b.idx >= 0 && b.why !== '세트가 없음');
@@ -368,11 +437,10 @@
     if (p.exercises.length) h += '<div class="card"><h2>종목 ' + p.exercises.length + '개</h2>' + p.exercises.map(exerciseCard).join('') + '</div>';
     h += extrasHtml() + '<div id="sumOut">' + summaryHtml() + '</div>';
     const blocked = editable.length > 0 && !S.paste.ignoreBad;
-    const w = currentWorkout();
+    const w = pasteWorkout();
     h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn" data-act="save" ' + (blocked || !hasContent(w) || S.busy ? 'disabled' : '') + '>' + (S.busy ? '저장하는 중' : '저장') + '</button>';
     if (blocked) h += '<div style="text-align:center"><button class="link" data-act="ignorebad">빨간 줄은 빼고 저장한다</button></div>';
-    h += '</div>';
-    return h;
+    return h + '</div>';
   }
   function renderPasteOut() { const el = $('#pasteOut'); if (el) el.innerHTML = pasteOutHtml(); }
   function fixLine(idx, value) {
@@ -383,54 +451,20 @@
     const ta = $('#rawText'); if (ta) ta.value = S.paste.raw;
     reparse(); renderPasteOut();
   }
-
-  // ---------- 기록: 빠른 입력 ----------
-  function knownNames() {
-    const set = new Set();
-    for (const w of S.workouts) for (const e of w.exercises || []) if (!core.isCardioExercise(e.name, e.sets)) set.add(e.name);
-    return [...set].sort();
+  function pasteHtml() {
+    return '<div class="top"><h1>기록 붙여넣기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' +
+      '<div class="card"><label class="field" style="margin:0"><span>다른 운동 앱의 기록 글</span><textarea class="inp" id="rawText" data-in="raw" placeholder="여기에 붙여 넣는다" spellcheck="false">' + esc(S.paste.raw) + '</textarea></label></div><div id="pasteOut">' + pasteOutHtml() + '</div>';
   }
-  function quickHtml() {
-    const recent = S.workouts.filter((w) => (w.exercises || []).some((e) => !core.isCardioExercise(e.name, e.sets))).slice(-10).reverse();
-    let h = '<div class="card"><h2>최근 운동 날</h2>';
-    if (recent.length) {
-      h += '<div class="recent">' + recent.map((w) => {
-        const exs = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets));
-        return '<button data-act="pick" data-date="' + esc(w.date) + '">' + esc(mdLabel(w.date)) + ' ' + esc(dowOf(w.date)) + '<br><span class="xs muted">' + esc(exs[0].name) + (exs.length > 1 ? ' 외 ' + (exs.length - 1) : '') + '</span></button>';
-      }).join('') + '</div><p class="xs muted" style="margin:12px 0 0">하나를 고르면 그날 종목과 세트를 그대로 가져온다. 무게와 횟수만 고친다.</p>';
-    } else h += '<div class="small muted">저장된 기록이 없다. 아래에서 종목을 직접 더한다.</div>';
-    h += '</div>';
-    h += '<div class="card"><label class="field" style="margin-top:0"><span>날짜</span><input class="inp" type="date" data-in="qdate" value="' + esc(S.quick.date) + '"></label><div id="quickEx">' + quickExHtml() + '</div>';
-    h += '<div class="row" style="margin-top:12px"><input class="inp sm grow" id="qnew" list="knownNames" placeholder="종목 이름" aria-label="종목 이름"><datalist id="knownNames">' + knownNames().map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist><button class="btn sub sm" style="width:auto;padding:0 16px" data-act="qaddex">종목 더하기</button></div></div>';
-    h += extrasHtml() + '<div id="sumOut">' + summaryHtml() + '</div>';
-    const w = currentWorkout();
-    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn" data-act="save" ' + (!hasContent(w) || S.busy ? 'disabled' : '') + '>' + (S.busy ? '저장하는 중' : '저장') + '</button></div>';
-    return h;
-  }
-  function quickExHtml() {
-    if (!S.quick.exercises.length) return '<div class="small muted">종목이 없다.</div>';
-    return S.quick.exercises.map((e, ei) => {
-      let h = '<div class="ex"><div class="between"><span class="nm">' + esc(e.name) + '</span><button class="link" data-act="qdelex" data-ei="' + ei + '">종목 빼기</button></div><table class="sets"><tbody>';
-      e.sets.forEach((s, si) => {
-        h += '<tr><td class="n num">' + (si + 1) + '</td><td><input class="inp" inputmode="decimal" data-q="kg" data-ei="' + ei + '" data-si="' + si + '" value="' + esc(s.kg == null ? '' : s.kg) + '" placeholder="kg" aria-label="무게(kg)"></td><td><input class="inp" inputmode="numeric" data-q="reps" data-ei="' + ei + '" data-si="' + si + '" value="' + esc(s.reps == null ? '' : s.reps) + '" placeholder="횟수" aria-label="횟수"></td><td style="width:44px"><button class="x" data-act="qdelset" data-ei="' + ei + '" data-si="' + si + '" aria-label="세트 빼기">' + ICON.close.replace('class="ico"', 'class="ico" style="width:18px;height:18px"') + '</button></td></tr>';
-      });
-      return h + '</tbody></table><button class="btn gray sm" style="margin-top:8px" data-act="qaddset" data-ei="' + ei + '">세트 더하기</button></div>';
-    }).join('');
-  }
-  function renderQuickEx() { const el = $('#quickEx'); if (el) el.innerHTML = quickExHtml(); renderSummary(); }
-  function pickRecent(date) {
-    const w = S.workouts.find((x) => x.date === date);
-    if (!w) return;
-    S.quick.exercises = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets)).map((e) => ({ name: e.name, sets: e.sets.filter((s) => s.reps > 0).map((s) => ({ kg: s.kg || null, reps: s.reps, type: s.type || 'n' })) })).filter((e) => e.sets.length);
-    S.quick.date = core.todayKST();
-    render();
-  }
-
-  function recHtml() {
-    let h = '<div class="top"><h1>기록</h1></div><div class="seg"><button data-act="mode" data-v="paste" class="' + (S.mode === 'paste' ? 'on' : '') + '">붙여넣기</button><button data-act="mode" data-v="quick" class="' + (S.mode === 'quick' ? 'on' : '') + '">빠른 입력</button></div>';
-    if (S.mode === 'paste') h += '<div class="card"><label class="field" style="margin:0"><span>Hevy 「텍스트 복사」 글</span><textarea class="inp" id="rawText" data-in="raw" placeholder="여기에 붙여 넣는다" spellcheck="false">' + esc(S.paste.raw) + '</textarea></label></div><div id="pasteOut">' + pasteOutHtml() + '</div>';
-    else h += quickHtml();
-    return h;
+  async function savePaste() {
+    const w = pasteWorkout();
+    if (!hasContent(w)) { toast('저장할 내용이 없다'); return; }
+    const r = await saveWorkout(w);
+    if (!r) return;
+    S.paste = { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false };
+    S.extras = { futsal: false, km: '', min: '', steps: '' };
+    S.mode = 'session'; S.tab = 'home';
+    if (r.openDiff) S.sheet = 'compare';
+    render(); toast(r.msg, 4800);
   }
 
   // ---------- 저장 흐름 ----------
@@ -445,7 +479,6 @@
   }
   async function clearOutbox(date) { await store.del('outbox', date); S.outbox = S.outbox.filter((o) => o.date !== date); }
   async function saveCompare(date, o) { await store.put('compares', { date, at: Date.now(), ...o }); }
-
   // 한 날을 노션과 맞춘다. 결과: created, same, diff, failed
   async function syncDay(w) {
     try {
@@ -476,39 +509,35 @@
     await saveCompare(date, { exists: choice !== 'new', diffs: [], choice, pageUrl: r.pageUrl });
     await clearOutbox(date);
   }
-
-  async function saveCurrent() {
-    if (S.busy) return;
-    const w = currentWorkout();
-    if (!hasContent(w)) { toast('저장할 내용이 없다'); return; }
-    S.busy = true; render();
+  // 하루 기록을 폰에 저장하고, 연결돼 있으면 노션에도 보낸다. 결과 글과 대조 시트 여부를 돌려준다
+  async function saveWorkout(w) {
+    if (S.busy) return null;
+    S.busy = true;
     try {
+      const thisMon = core.mondayOf(core.todayKST());
+      const before = history().slice(-1)[0].total;
       await store.put('workouts', w);
       const i = S.workouts.findIndex((x) => x.date === w.date);
       if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
-      sortWorkouts();
-      let msg = '폰에 저장했다';
-      let openDiff = false;
-      if (!S.configured) msg += '. 노션 연결은 설정에서 한다';
-      else {
+      sortWorkouts(); touch();
+      let msg = '저장했다', openDiff = false;
+      if (S.configured) {
         const r = await syncDay(w);
         if (r.status === 'created') msg = '폰과 노션에 저장했다' + (r.result.newGoals && r.result.newGoals.length ? '. 새 목표 ' + r.result.newGoals.length + '개' : '');
         else if (r.status === 'same') msg = '노션과 같아서 그대로 뒀다';
         else if (r.status === 'diff') { openDiff = true; msg = '노션에 이미 있다. 차이를 고른다'; }
         else msg = '폰에는 저장했다. 노션에는 못 보냈다(' + r.error + '). 다음에 다시 보낸다';
       }
-      resetForms();
-      S.tab = 'home'; S.busy = false;
-      if (openDiff) { S.sheet = 'compare'; }
-      render(); toast(msg, 4800);
-    } catch (e) {
-      S.busy = false; render(); toast('저장하다 막혔다: ' + e.message);
-    }
+      const after = history().slice(-1)[0].total;
+      if (w.date >= thisMon && after !== before) msg += '. 이번 주 ' + before + '점 → ' + after + '점';
+      return { msg, openDiff };
+    } finally { S.busy = false; }
   }
-  function resetForms() {
-    S.paste = { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false };
-    S.quick = { date: core.todayKST(), exercises: [] };
-    S.extras = { futsal: false, km: '', min: '', steps: '' };
+  async function deleteWorkout(date) {
+    await store.del('workouts', date);
+    S.workouts = S.workouts.filter((x) => x.date !== date);
+    await clearOutbox(date);
+    touch();
   }
   async function resolveCompare(choice) {
     const d = S.sheetData;
@@ -528,7 +557,7 @@
     S.sheet = null; S.sheetData = null; render();
   }
   async function flushOutbox() {
-    if (!S.configured) { toast('설정에서 앱 키부터 넣는다'); return; }
+    if (!S.configured) { toast('마이에서 개인 연결부터 한다'); return; }
     let sent = 0, fail = 0, diff = 0;
     for (const o of [...S.outbox]) {
       if (o.state === 'diff') continue;
@@ -540,19 +569,6 @@
     render();
     toast(fail ? '아직 못 보낸 기록 ' + fail + '건' : diff ? '노션과 다른 기록 ' + diff + '건. 홈에서 대조한다' : sent ? '보냈다' : '보낼 기록이 없다');
   }
-
-  // ---------- 설정 ----------
-  function settingsHtml() {
-    const ver = (doc.querySelector('meta[name=app-build]') || {}).content || '';
-    return '<div class="panel"><div class="top"><h1>설정</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ICON.close + '</button></div>' +
-      '<form class="card" id="cfgForm" autocomplete="on"><label class="field" style="margin-top:0"><span>사용자</span><input class="inp" type="text" name="username" autocomplete="username" value="이선생" readonly></label>' +
-      '<label class="field"><span>앱 키' + (S.configured ? ' (저장돼 있다. 바꿀 때만 입력)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>' +
-      '<label class="field"><span>서버 주소 (같은 주소에서 열었으면 비운다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>' +
-      '<button class="btn" type="submit">저장</button></form>' +
-      '<div class="card"><div class="stack"><button class="btn sub sm" data-act="health">서버와 노션 확인</button><div class="small" id="healthOut">' + esc(S.healthMsg) + '</div>' +
-      '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></div>' +
-      '<div class="card soft"><div class="small muted">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일, 못 보낸 기록 ' + S.outbox.length + '건</div></div></div>';
-  }
   function compareHtml() {
     const d = S.sheetData;
     if (!d) return '';
@@ -563,6 +579,8 @@
     h += '<div class="card" style="background:none;box-shadow:none"><div class="stack"><button class="btn" data-act="overwrite">앱 결과로 덮어쓰기</button><button class="btn gray" data-act="keep">노션 그대로 두기</button></div></div></div>';
     return h;
   }
+
+  // ---------- 개인 연결(노션) ----------
   async function saveConfig() {
     const key = $('#cfgKey').value.trim(), base = $('#cfgBase').value.trim();
     if (key) await store.setSetting('appKey', key);
@@ -577,7 +595,7 @@
   async function refreshGoals() {
     try { S.goals = await api.goals(); await store.setSetting('goals', S.goals); } catch (e) { /* 다음에 */ }
   }
-  // 노션 기록을 폰에 넣는다. 폰에서 직접 저장한 날(붙여넣기, 빠른 입력)은 건드리지 않는다.
+  // 노션 기록을 폰에 넣는다. 폰에서 직접 저장한 날(기록, 붙여넣기)은 건드리지 않는다.
   // 세트도 유산소도 풋살도 없는 행(휴식, 부상, 감기)은 운동한 날로 넣지 않는다.
   async function importRecords(from, quiet) {
     const out = $('#importOut');
@@ -603,16 +621,16 @@
         if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
         n++;
       }
-      sortWorkouts();
+      sortWorkouts(); touch();
       await refreshGoals();
-      // 지난 기록에서 종목 이름 짝을 배운다. 디렉터가 직접 고른 짝은 건드리지 않는다
+      // 지난 기록에서 종목 이름 짝을 배운다. 직접 고른 짝은 건드리지 않는다
       let learned = 0;
       const la = core.learnAliases(recs, S.goals);
       for (const k of Object.keys(la)) {
         if (Object.prototype.hasOwnProperty.call(S.aliases, k)) continue;
         S.aliases[k] = la[k]; await store.setDict('aliases', k, la[k]); learned++;
       }
-      S.importMsg = n + '일 가져왔다' + (skip ? ', 폰 기록이 있는 ' + skip + '일은 그대로 뒀다' : '') + (empty ? ', 쉴었던 날 ' + empty + '일은 빼다' : '') + '. 운동 목표 ' + S.goals.length + '개' + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
+      S.importMsg = n + '일 가져왔다' + (skip ? ', 폰 기록이 있는 ' + skip + '일은 그대로 뒀다' : '') + (empty ? ', 쉬었던 날 ' + empty + '일은 뺐다' : '') + '. 운동 목표 ' + S.goals.length + '개' + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
       await store.setSetting('lastSync', Date.now());
     } catch (e) { S.importMsg = '가져오지 못했다: ' + e.message; }
     const o2 = $('#importOut'); if (o2) o2.textContent = S.importMsg;
@@ -624,11 +642,11 @@
     // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기
     const ver = await store.getSetting('importVer', 0);
     const first = !S.workouts.some((w) => w.source === 'notion') || ver < IMPORT_VER;
-    S.syncing = true; if (first && S.tab !== 'rec') render();
+    S.syncing = true; if (first && S.tab === 'home') render();
     try {
       await importRecords(first ? '2026-01-01' : core.addDays(core.mondayOf(core.todayKST()), -21), true);
       if (first && !/못했다/.test(S.importMsg || '')) await store.setSetting('importVer', IMPORT_VER);
-    } finally { S.syncing = false; if (!S.sheet && S.tab !== 'rec') render(); } // 기록 탭에서 쓰는 중이면 화면을 다시 그리지 않는다
+    } finally { S.syncing = false; if (!S.sheet && (S.tab === 'home' || S.tab === 'report' || S.tab === 'cal')) render(); } // 기록, 마이에서 쓰는 중이면 다시 그리지 않는다
   }
   async function checkHealth() {
     const out = $('#healthOut');
@@ -639,20 +657,45 @@
   }
 
   // ---------- 그리기 ----------
+  const mods = () => Object.values(WM.mods || {});
   function tabsHtml() {
-    const t = [['home', '홈', ICON.home], ['rec', '기록', ICON.rec], ['report', '리포트', ICON.report]];
-    return t.map(([k, l, ic]) => '<button data-act="tab" data-v="' + k + '" class="' + (S.tab === k ? 'on' : '') + '" aria-label="' + l + '">' + ic + '<span>' + l + '</span></button>').join('');
+    const t = [['home', '홈', ICON.home], ['cal', '캘린더', ICON.cal], ['rec', '기록', ICON.plus], ['report', '리포트', ICON.report], ['my', '마이', ICON.my]];
+    return t.map(([k, l, ic]) => k === 'rec'
+      ? '<button data-act="tab" data-v="rec" class="plus' + (S.tab === k ? ' on' : '') + '" aria-label="운동 기록"><span class="fab">' + ic + '</span><span>' + l + '</span></button>'
+      : '<button data-act="tab" data-v="' + k + '" class="' + (S.tab === k ? 'on' : '') + '" aria-label="' + l + '">' + ic + '<span>' + l + '</span></button>').join('');
+  }
+  function sheetHtml() {
+    if (S.sheet === 'compare') return compareHtml();
+    if (S.sheet === 'score') return scoreSheetHtml();
+    for (const m of mods()) if (m.sheets && m.sheets[S.sheet]) return m.sheets[S.sheet]();
+    return '';
   }
   function renderSheet() {
     const el = $('#sheet');
     if (!S.sheet) { el.hidden = true; el.innerHTML = ''; return; }
-    el.innerHTML = S.sheet === 'settings' ? settingsHtml() : compareHtml();
+    el.innerHTML = sheetHtml();
     el.hidden = false;
+  }
+  function openSheet(name, data) { S.sheet = name; if (data !== undefined) S.sheetData = data; renderSheet(); }
+  function closeSheet() { S.sheet = null; S.sheetData = null; renderSheet(); }
+  function screenHtml() {
+    const M = WM.mods || {};
+    if (S.tab === 'home') return homeHtml();
+    if (S.tab === 'report') return reportHtml();
+    if (S.tab === 'rec') return S.mode === 'paste' ? pasteHtml() : M.rec ? M.rec.html() : '';
+    if (S.tab === 'cal') return M.cal ? M.cal.html() : '';
+    if (S.tab === 'my') return M.my ? M.my.html() : '';
+    return '';
   }
   function render() {
     $('#tabs').innerHTML = tabsHtml();
-    $('#screen').innerHTML = S.tab === 'home' ? homeHtml() : S.tab === 'rec' ? recHtml() : reportHtml();
+    $('#screen').innerHTML = screenHtml();
     renderSheet();
+  }
+  function goTab(t) {
+    S.tab = t;
+    root.scrollTo(0, 0);
+    render();
   }
 
   // ---------- 이벤트 ----------
@@ -660,51 +703,60 @@
   doc.addEventListener('click', async (ev) => {
     const el = ev.target.closest('[data-act]');
     if (!el) return;
+    if (el.closest('#sheet') && ev.target.id === 'sheet') return;
     const act = el.dataset.act, ds = el.dataset;
     try {
-      if (act === 'tab') { S.tab = ds.v; if (S.tab === 'rec' && !S.quick.date) S.quick.date = core.todayKST(); render(); }
-      else if (act === 'mode') { S.mode = ds.v; if (!S.quick.date) S.quick.date = core.todayKST(); render(); }
-      else if (act === 'settings') { S.sheet = 'settings'; renderSheet(); }
-      else if (act === 'close') { S.sheet = null; render(); }
-      else if (act === 'save') await saveCurrent();
+      if (act === 'tab') goTab(ds.v);
+      else if (act === 'mode') { S.mode = ds.v; render(); }
+      else if (act === 'close') { S.sheet = null; S.sheetData = null; render(); }
+      else if (act === 'save') await savePaste();
       else if (act === 'ignorebad') { S.paste.ignoreBad = true; renderPasteOut(); }
-      else if (act === 'pick') pickRecent(ds.date);
-      else if (act === 'qaddset') { const e = S.quick.exercises[+ds.ei]; const last = e.sets[e.sets.length - 1] || {}; e.sets.push({ kg: last.kg || null, reps: last.reps || null, type: 'n' }); renderQuickEx(); }
-      else if (act === 'qdelset') { const e = S.quick.exercises[+ds.ei]; e.sets.splice(+ds.si, 1); if (!e.sets.length) S.quick.exercises.splice(+ds.ei, 1); renderQuickEx(); }
-      else if (act === 'qdelex') { S.quick.exercises.splice(+ds.ei, 1); renderQuickEx(); }
-      else if (act === 'qaddex') { const inp = $('#qnew'); const name = inp.value.trim(); if (!name) return; S.quick.exercises.push({ name, sets: [{ kg: null, reps: null, type: 'n' }] }); inp.value = ''; renderQuickEx(); }
       else if (act === 'flush') await flushOutbox();
-      else if (act === 'opendiff') { const c = await store.get('compares', ds.date); if (c) { S.sheetData = { date: ds.date, diffs: c.diffs || [], pageUrl: c.pageUrl || '' }; S.sheet = 'compare'; renderSheet(); } }
+      else if (act === 'opendiff') { const c = await store.get('compares', ds.date); if (c) openSheet('compare', { date: ds.date, diffs: c.diffs || [], pageUrl: c.pageUrl || '' }); }
       else if (act === 'overwrite') await resolveCompare('overwrite');
       else if (act === 'keep') await resolveCompare('keep');
       else if (act === 'health') await checkHealth();
       else if (act === 'import') await importRecords('2026-01-01');
       else if (act === 'rest') await toggleRest();
-    } catch (e) { toast('막혔다: ' + e.message); }
+      else if (act === 'score') openSheet('score', { monday: ds.m });
+      else if (act === 'gocal') { S.cal.sel = ds.date; S.cal.month = ds.date.slice(0, 7); goTab('cal'); }
+      else { for (const m of mods()) if (m.act && (await m.act(act, el, ds))) break; }
+    } catch (e) { S.busy = false; toast('막혔다: ' + e.message); }
   });
+  // 시트 바깥(어두운 곳)을 누르면 닫는다
+  doc.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'sheet') { S.sheet = null; S.sheetData = null; renderSheet(); } });
   doc.addEventListener('input', (ev) => {
     const el = ev.target, k = el.dataset && el.dataset.in;
     if (k === 'raw') { S.paste.raw = el.value; clearTimeout(parseTimer); parseTimer = setTimeout(() => { reparse(); renderPasteOut(); }, 250); }
     else if (k === 'pdate') { S.paste.date = el.value; S.paste.dateTouched = true; renderSummary(); }
     else if (k === 'ptime') { S.paste.time = el.value; S.paste.dateTouched = true; renderSummary(); }
     else if (k === 'pnote') { S.paste.note = el.value; renderSummary(); }
-    else if (k === 'qdate') { S.quick.date = el.value; renderSummary(); }
     else if (k === 'km' || k === 'min' || k === 'steps') { S.extras[k] = el.value; renderSummary(); }
-    else if (el.dataset && el.dataset.q) { const s = S.quick.exercises[+el.dataset.ei].sets[+el.dataset.si]; s[el.dataset.q] = el.value; renderSummary(); }
+    else for (const m of mods()) if (m.input && m.input(el)) break;
   });
   doc.addEventListener('change', async (ev) => {
     const el = ev.target, ds = el.dataset || {};
-    if (ds.in === 'futsal') { S.extras.futsal = el.checked; renderSummary(); }
-    else if (ds.part !== undefined) { S.parts[ds.part] = el.value; await store.setDict('parts', ds.part, el.value); if (S.mode === 'paste') renderPasteOut(); }
-    else if (ds.goal !== undefined) { S.aliases[ds.goal] = el.value; await store.setDict('aliases', ds.goal, el.value); if (S.mode === 'paste') renderPasteOut(); }
-    else if (ds.fix !== undefined) fixLine(+ds.fix, el.value);
+    try {
+      if (ds.in === 'futsal') { S.extras.futsal = el.checked; renderSummary(); }
+      else if (ds.part !== undefined) { S.parts[ds.part] = el.value; await store.setDict('parts', ds.part, el.value); touch(); renderPasteOut(); }
+      else if (ds.goal !== undefined) { S.aliases[ds.goal] = el.value; await store.setDict('aliases', ds.goal, el.value); renderPasteOut(); }
+      else if (ds.fix !== undefined) fixLine(+ds.fix, el.value);
+      else for (const m of mods()) if (m.change && (await m.change(el))) break;
+    } catch (e) { toast('막혔다: ' + e.message); }
   });
   doc.addEventListener('submit', async (ev) => { if (ev.target.id === 'cfgForm') { ev.preventDefault(); await saveConfig(); } });
+
+  // 다른 파일(rec.js, cal.js, my.js)이 쓰는 도구
+  WM.mods = WM.mods || {};
+  WM.ui = {
+    S, core, store, api, $, esc, toast, render, renderSheet, openSheet, closeSheet, goTab, mdLabel, dowOf, DOW, toNum, nonEmpty, ICON, LEVELS,
+    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, extrasCardio,
+  };
 
   // ---------- 시작 ----------
   async function init() {
     await loadAll();
-    resetForms();
+    for (const m of mods()) if (m.init) await m.init();
     render();
     if (S.configured) {
       refreshGoals();
@@ -712,6 +764,7 @@
       autoSync();
     }
   }
-  init().catch((e) => { const t = $('#toast'); if (t) { t.textContent = '시작하지 못했다: ' + e.message; t.hidden = false; } });
+  const start = () => init().catch((e) => { const t = $('#toast'); if (t) { t.textContent = '시작하지 못했다: ' + e.message; t.hidden = false; } });
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else setTimeout(start, 0);
   WM.app = { state: S, render };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
