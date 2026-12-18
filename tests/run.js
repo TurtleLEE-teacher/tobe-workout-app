@@ -645,6 +645,7 @@ test('Worker: 잘못된 save 요청', async () => {
 test('build: dist/worker.js 를 만들고 GET / 이 index.html 을 준다', async () => {
   const r = build(root);
   assert.ok(fs.existsSync(r.file)); assert.ok(r.assets.includes('/index.html') && r.assets.includes('/js/core.js') && r.assets.includes('/js/app.js') && r.assets.includes('/css/app.css'));
+  for (const f of ['exdb', 'rec', 'cal', 'my']) assert.ok(r.assets.includes('/js/' + f + '.js'), f);
   const mod = (await import(pathToFileURL(r.file).href + '?t=' + Date.now())).default;
   const env = newEnv();
   const home = await mod.fetch(new Request('https://wm.test/'), env);
@@ -757,9 +758,9 @@ test('parseLegacyDetail: 옛 모양 여러 가지', () => {
   eq(L('러닝 1km 5분 45초 / 벤치프레스 70kg×3세트 (5,5,4)'), { '벤치프레스': [[70, 5], [70, 5], [70, 4]] });
   eq(L('Pull Up: 13/6/4회 (0kg) | Lat Pulldown(Cable): 10/6/7회 (50kg), 세트간 휴식 약 1분'), { 'Pull Up': [[0, 13], [0, 6], [0, 4]], 'Lat Pulldown(Cable)': [[50, 10], [50, 6], [50, 7]] });
   eq(L('턱걸이(메인1): 13회, 5회, 4회 (3세트, 평균 7회)\n딥스: 11회, 8회 (2세트)'), { '턱걸이': [[0, 13], [0, 5], [0, 4]], '딥스': [[0, 11], [0, 8]] });
-  eq(L('[메인1 스쿌트\u00b7하체] 60×8 / 60×7 → 총Vol 900 (2세트\u00b715회 → 2세트×8회)'), { '스쿌트': [[60, 8], [60, 7]] });
+  eq(L('[메인1 스쿼트\u00b7하체] 60×8 / 60×7 → 총Vol 900 (2세트\u00b715회 → 2세트×8회)'), { '스쿼트': [[60, 8], [60, 7]] });
   eq(L('[벤치프레스(바벨)] 워밍업 빈봉×15 → 60×5, 80×4 (2세트, 볼륨 620)'), { '벤치프레스(바벨)': [[60, 5], [80, 4]] });
-  eq(L('[스쿌트(바벨) 2세트] 60×3 / 90×5 (총볼륨 630kg, 평균 75kg×4회). [유산소] 1km. 출처: hevy.com/workout/x'), { '스쿌트(바벨)': [[60, 3], [90, 5]] });
+  eq(L('[스쿼트(바벨) 2세트] 60×3 / 90×5 (총볼륨 630kg, 평균 75kg×4회). [유산소] 1km. 출처: hevy.com/workout/x'), { '스쿼트(바벨)': [[60, 3], [90, 5]] });
   eq(L('[벤치 프레스(바벨)]\n- 70kg×5 / 70kg×4\n\n- 원본 링크: https://hevy.com/workout/x'), { '벤치 프레스(바벨)': [[70, 5], [70, 4]] });
   eq(L('75×5, 70×4', '벤치프레스'), { '벤치프레스': [[75, 5], [70, 4]] });
 });
@@ -774,9 +775,9 @@ test('parseDetailAll: 지금 모양 먼저, 없으면 옛 모양, 그다음 메�
   const A = core.parseDetailAll;
   assert.equal(A('• 레그컴: 13.6kg × 15 / 13 / 11회', []).from, 'detail');
   assert.equal(A('[벤치프레스] 60×10, 60×9', []).from, 'legacy');
-  const m = A('', [{ name: '스쿌트', kg: 80, sets: 3, reps: 4.6 }, { name: '풋살', kg: null, sets: null, reps: null }, { name: '턱걸이', kg: 1, sets: 2, reps: 6 }]);
+  const m = A('', [{ name: '스쿼트', kg: 80, sets: 3, reps: 4.6 }, { name: '풋살', kg: null, sets: null, reps: null }, { name: '턱걸이', kg: 1, sets: 2, reps: 6 }]);
   assert.equal(m.from, 'mains');
-  eq(m.sets, { '스쿌트': [[80, 5], [80, 5], [80, 5]], '턱걸이': [[0, 6], [0, 6]] });
+  eq(m.sets, { '스쿼트': [[80, 5], [80, 5], [80, 5]], '턱걸이': [[0, 6], [0, 6]] });
   eq(A('풋살 7km', [{ name: '풋살' }]), { sets: {}, from: '' });
 });
 test('mergeDayRecords: 같은 날 헬스장 + 풋살, 완료 + 휴식을 하나로', () => {
@@ -784,24 +785,106 @@ test('mergeDayRecords: 같은 날 헬스장 + 풋살, 완료 + 휴식을 하나�
     { date: '2026-06-03', status: '완료', sets: { '턱걸이': [[0, 12]] }, parts: ['등'], types: ['근력'], cardio: { min: null, km: null }, detail: 'a', from: 'legacy', pageUrl: 'p1' },
     { date: '2026-06-03', status: '완료', sets: {}, parts: [], types: ['풋살'], cardio: { min: 87, km: 7.5 }, detail: 'b', from: '', pageUrl: 'p2' },
     { date: '2026-06-01', status: '휴식', sets: {}, parts: [], types: [], cardio: {}, detail: '', from: '', pageUrl: 'p3' },
-    { date: '2026-06-01', status: '완료', sets: { '스쿌트': [[60, 8]] }, parts: ['하체'], types: ['근력'], cardio: {}, detail: 'c', from: 'detail', pageUrl: 'p4' },
+    { date: '2026-06-01', status: '완료', sets: { '스쿼트': [[60, 8]] }, parts: ['하체'], types: ['근력'], cardio: {}, detail: 'c', from: 'detail', pageUrl: 'p4' },
   ]);
   assert.equal(r.length, 2);
-  assert.equal(r[0].date, '2026-06-01'); assert.equal(r[0].status, '완료'); assert.equal(r[0].pageUrl, 'p4'); eq(r[0].sets, { '스쿌트': [[60, 8]] });
+  assert.equal(r[0].date, '2026-06-01'); assert.equal(r[0].status, '완료'); assert.equal(r[0].pageUrl, 'p4'); eq(r[0].sets, { '스쿼트': [[60, 8]] });
   eq(r[1].types, ['근력', '풋살']); assert.equal(r[1].cardio.km, 7.5); eq(r[1].sets, { '턱걸이': [[0, 12]] }); assert.equal(r[1].rows, 2);
 });
 test('build: 캐릭터 그림(webp)을 바이트 그대로 보낸다', async () => {
   const r = build(root);
-  for (let i = 1; i <= 6; i++) assert.ok(r.assets.includes('/img/char/W' + i + '.webp'), 'W' + i);
+  for (let i = 1; i <= 6; i++) assert.ok(r.assets.includes('/img/char/m' + i + 't.webp'), 'm' + i + 't');
   const src = fs.readFileSync(r.file, 'utf8');
   const tmp = path.join(root, 'dist', 'worker_test_img.mjs');
   fs.writeFileSync(tmp, src);
   const mod = (await import(pathToFileURL(tmp).href + '?t=' + Date.now())).default;
-  const res = await mod.fetch(new Request('https://wm.test/img/char/W3.webp'), {});
+  const res = await mod.fetch(new Request('https://wm.test/img/char/m3t.webp'), {});
   assert.equal(res.status, 200); assert.equal(res.headers.get('content-type'), 'image/webp');
   const got = Buffer.from(await res.arrayBuffer());
-  assert.ok(got.equals(fs.readFileSync(path.join(root, 'www', 'img', 'char', 'W3.webp'))));
+  assert.ok(got.equals(fs.readFileSync(path.join(root, 'www', 'img', 'char', 'm3t.webp'))));
   fs.unlinkSync(tmp);
+});
+
+// ============ v2: 종목 사전, 100점 점수 (2026-12-18) ============
+const exdb = require(path.join(root, 'www', 'js', 'exdb.js'));
+test('exdb: 110개 넘고 이름이 겹치지 않는다', () => {
+  assert.ok(exdb.LIST.length >= 110, String(exdb.LIST.length));
+  const names = exdb.LIST.map((e) => e.n);
+  eq(names.filter((n, i) => names.indexOf(n) !== i), []);
+  eq(exdb.LIST.filter((e) => !['w', 'b', 't', 'c'].includes(e.m)).map((e) => e.n), []);
+  eq(exdb.LIST.filter((e) => ![...core.PART_LIST, '유산소'].includes(e.p)).map((e) => e.n), []);
+});
+test('exdb: 사전 부위가 partOf(헬스 코치 규칙)와 어긋나지 않는다', () => {
+  const bad = exdb.LIST.filter((e) => e.p !== '유산소').filter((e) => { const q = core.partOf(e.n); return q !== '기타' && q !== e.p; }).map((e) => e.n);
+  eq(bad, []);
+  for (const e of exdb.LIST) if (e.p !== '유산소') assert.equal(core.partOf(e.n, exdb.PARTS), e.p, e.n);
+});
+test('exdb: 유산소 종목은 분, km 세트면 유산소로 가려진다', () => {
+  for (const e of exdb.LIST.filter((x) => x.p === '유산소')) assert.ok(core.isCardioExercise(e.n, [{ kg: null, reps: null, sec: 1200, km: 3 }]), e.n);
+});
+test('exdb: 찾기(한글, 영어, 띄어쓰기)', () => {
+  assert.ok(exdb.search('벤치').some((e) => e.n === '벤치 프레스 (바벨)'));
+  assert.ok(exdb.search('lat pull').some((e) => e.n === '랫 풀다운 (케이블)'));
+  assert.ok(exdb.search('랫풀다운').length >= 2);
+  assert.equal(exdb.find('벤치프레스(바벨)').n, '벤치 프레스 (바벨)');
+});
+const W2 = (date, exs, extra) => ({ date, exercises: exs.map(([name, sets]) => ({ name, sets: sets.map(([kg, reps, type]) => ({ kg, reps, sec: null, km: null, type: type || 'n' })) })), ...(extra || {}) });
+const rep2 = (n, kg, reps) => Array.from({ length: n }, () => [kg, reps]);
+test('weekScore100: 볼륨 60, 꾸준함 20, 성장 10, 균형 10', () => {
+  const ws = [
+    W2('2026-12-14', [['스쿼트 (바벨)', rep2(5, 80, 5)]]),
+    W2('2026-12-16', [['벤치 프레스 (바벨)', rep2(10, 60, 8)]]),
+    W2('2026-12-18', [['랫 풀다운 (케이블)', rep2(10, 50, 10)], ['바벨 컬', rep2(3, 20, 10)], ['레터럴 레이즈 (덤벨)', rep2(3, 8, 12)], ['케이블 크런치', rep2(3, 30, 15)], ['리버스 펙덱 플라이 (머신)', rep2(3, 30, 12)]]),
+  ];
+  const s = core.weekScore100(ws, '2026-12-14');
+  assert.equal(s.vol, 50); assert.equal(s.cons, 20); assert.equal(s.growth, 0); assert.equal(s.bal, 10); assert.equal(s.total, 80);
+  eq(s.partPts, { '하체': 10, '가슴': 20, '등': 20 });
+  // 목표를 바꾸면: 하체, 가슴 2부위, 목표 6세트, 주 4일
+  const t = core.weekScore100(ws, '2026-12-14', { parts: ['하체', '가슴'], sets: 6, days: 4 });
+  assert.equal(t.vol, 55); assert.equal(t.cons, 15); assert.equal(t.bal, 10); assert.equal(t.total, 80);
+  // 운동 없는 주는 0점
+  assert.equal(core.weekScore100(ws, '2026-12-07').total, 0);
+});
+test('weekScore100: 유산소, 풋살만 한 날도 꾸준함에 들어간다', () => {
+  const ws = [W2('2026-12-14', [], { futsal: true }), W2('2026-12-15', [], { cardio: { min: 30, km: 5 } }), W2('2026-12-16', [['러닝 (트레드밀)', []]])];
+  ws[2].exercises[0].sets = [{ kg: null, reps: null, sec: 1200, km: 3, type: 'n' }];
+  const s = core.weekScore100(ws, '2026-12-14');
+  assert.equal(s.days, 3); assert.equal(s.cons, 20); assert.equal(s.vol, 0);
+});
+test('weekScore100: 성장은 자주 하는 종목의 1RM 기록 10, 같은 무게 횟수 기록 5', () => {
+  const base = [W2('2026-11-24', [['벤치 프레스 (바벨)', rep2(3, 60, 8)], ['턱걸이', [[0, 10], [0, 8]]]]), W2('2026-12-01', [['벤치 프레스 (바벨)', rep2(3, 60, 8)], ['턱걸이', [[0, 10]]]])];
+  const pr = core.weekScore100([...base, W2('2026-12-08', [['벤치 프레스 (바벨)', [[62.5, 8]]]])], '2026-12-08');
+  assert.equal(pr.growth, 10); assert.equal(pr.prs[0].name, '벤치 프레스 (바벨)');
+  const rp = core.weekScore100([...base, W2('2026-12-08', [['턱걸이', [[0, 12]]]])], '2026-12-08');
+  assert.equal(rp.growth, 5); eq(rp.repPrs[0], { name: '턱걸이', kg: 0, from: 10, to: 12 });
+  const same = core.weekScore100([...base, W2('2026-12-08', [['벤치 프레스 (바벨)', [[60, 8]]]])], '2026-12-08');
+  assert.equal(same.growth, 0);
+  // 워밍업 세트는 기록으로 치지 않는다
+  const wu = core.weekScore100([...base, W2('2026-12-08', [['벤치 프레스 (바벨)', [[70, 8, 'w']]]])], '2026-12-08');
+  assert.equal(wu.growth, 0);
+  // 한 번만 한 종목(자주 하는 4개 밖)은 성장에 안 들어간다
+  const many = [W2('2026-11-24', [['A 프레스', [[10, 8]]], ['B 프레스', [[10, 8]]], ['C 프레스', [[10, 8]]], ['D 프레스', [[10, 8]]]]), W2('2026-11-25', [['A 프레스', [[10, 8]]], ['B 프레스', [[10, 8]]], ['C 프레스', [[10, 8]]], ['D 프레스', [[10, 8]]], ['E 프레스', [[10, 8]]]])];
+  assert.equal(core.weekScore100([...many, W2('2026-12-08', [['E 프레스', [[20, 8]]]])], '2026-12-08').growth, 0);
+  assert.equal(core.weekScore100([...many, W2('2026-12-08', [['A 프레스', [[20, 8]]]])], '2026-12-08').growth, 10);
+});
+test('level100, needThisWeek, scoreHistory(두 주 평균, 쉼 주 빼기)', () => {
+  eq([0, 29, 30, 44, 45, 59, 60, 74, 75, 89, 90, 100].map(core.level100), [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+  assert.equal(core.needThisWeek(60, 50), 70); assert.equal(core.needThisWeek(60, null), 60); assert.equal(core.needThisWeek(30, 90), 0);
+  const full = (d) => W2(d, [['스쿼트 (바벨)', rep2(10, 60, 8)], ['벤치 프레스 (바벨)', rep2(10, 60, 8)], ['랫 풀다운 (케이블)', rep2(10, 50, 10)]]);
+  const ws = [full('2026-11-30'), full('2026-12-01'), full('2026-12-02'), full('2026-12-07')];
+  const h = core.scoreHistory(ws, ['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'], {}, ['2026-12-14']);
+  eq(h.map((x) => x.total), [80, 67, 0, 0]);
+  eq(h.map((x) => x.basis), [null, 80, 74, 74]); // 12/14 쉼 주는 평균에서 빠진다
+  eq(h.map((x) => x.level), [1, 5, 4, 4]);
+  assert.equal(h[3].lastTotal, 67);
+});
+test('prTimeline, topLifts, e1rmSeries', () => {
+  const ws = [W2('2026-12-01', [['벤치 프레스 (바벨)', [[60, 8]]]]), W2('2026-12-03', [['벤치프레스(바벨)', [[60, 10]]]]), W2('2026-12-05', [['벤치 프레스 (바벨)', [[55, 8]]], ['턱걸이', [[0, 10]]]])];
+  const ev = core.prTimeline(ws);
+  assert.equal(ev.length, 1); assert.equal(ev[0].date, '2026-12-03'); assert.equal(ev[0].e1, 80); assert.equal(ev[0].prev, 76);
+  const tl = core.topLifts(ws, '2026-11-01', 3);
+  assert.equal(tl.length, 1); assert.equal(tl[0].n, 3);
+  eq(core.e1rmSeries(ws, tl[0].key, ['2026-11-24', '2026-11-30']), [null, 80]);
 });
 
 // ============ 실행 ============
