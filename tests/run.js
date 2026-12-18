@@ -274,6 +274,30 @@ test('csvWorkouts: Strong 파일(쌍반점, W, 쉬는 시간 줄, 파운드), �
   eq([k.app, k.sets, k.bad, k.workouts[0].exercises[0].sets.length], ['표', 2, 1, 2]);
   eq(core.csvWorkouts('a,b\n1,2\n').error, '날짜와 종목 머리글을 찾지 못했다');
 });
+test('notionCsv: 노션 템플릿 CSV 로 내보내고 다시 읽으면 세트가 같다', () => {
+  const ws = [
+    { date: '2026-12-01', note: '허리 조심', exercises: [mkEx('벤치 프레스 (바벨)', [set(60, 5), set(80, 4), set(75, 5)]), mkEx('턱걸이', [set(0, 10), set(0, 8)])], cardio: { min: 20, sec: 0, km: 3, steps: 0 } },
+    { date: '2026-12-03', exercises: [], futsal: true, cardio: { min: 90, sec: 0, km: 6.2, steps: 0 } },
+    { date: '2026-12-04', exercises: [] },
+  ];
+  const csv = core.notionCsv(ws);
+  const lines = core.parseCsv(csv);
+  eq(lines[0], core.NOTION_CSV_HEAD);
+  eq(lines.length, 3);
+  eq(lines[1].slice(0, 4), ['12월 1일 운동', '2026-12-01', '근력, 유산소', '가슴, 등']);
+  const back = core.csvWorkouts(csv);
+  eq(back.app, '노션');
+  eq(back.workouts[0].exercises.map((e) => [e.name, e.sets.map((s) => [s.kg || 0, s.reps])]), [['벤치 프레스 (바벨)', [[60, 5], [80, 4], [75, 5]]], ['턱걸이', [[0, 10], [0, 8]]]]);
+  eq(back.workouts[0].note, '허리 조심');
+  eq([back.workouts[1].futsal, back.workouts[1].cardio.km], [true, 6.2]);
+});
+test('csvWorkouts: 노션 운동 기록 DB 내보내기(영어 날짜, 세부 기록 옛 모양)', () => {
+  const csv = '운동명,Work out date,운동유형,세부 기록,유산소 시간(분),유산소 거리(km)\n"WO 1","December 9, 2026 5:45 PM",근력,"• 벤치프레스(바벨): 60kg × 5 / 80kg × 4회",,\n"WO 2","December 12, 2026",풋살,"• 풋살 5,500보",,4\n';
+  const r = core.csvWorkouts(csv);
+  eq([r.app, r.workouts.length, r.first, r.last], ['노션', 2, '2026-12-09', '2026-12-12']);
+  eq(r.workouts[0].exercises[0].sets.map((s) => [s.kg, s.reps]), [[60, 5], [80, 4]]);
+  eq([r.workouts[1].futsal, r.workouts[1].cardio.km, r.workouts[1].note], [true, 4, '풋살 5,500보']);
+});
 test('exdb.fromEnglish: 다른 앱 영어 이름을 사전 이름으로', () => {
   const f = require(path.join(root, 'www', 'js', 'exdb.js')).fromEnglish;
   eq(f('Bench Press (Barbell)'), '벤치 프레스 (바벨)');
