@@ -793,7 +793,8 @@ test('mergeDayRecords: 같은 날 헬스장 + 풋살, 완료 + 휴식을 하나�
 });
 test('build: 캐릭터 그림(webp)을 바이트 그대로 보낸다', async () => {
   const r = build(root);
-  for (let i = 1; i <= 6; i++) assert.ok(r.assets.includes('/img/char/m' + i + 't.webp'), 'm' + i + 't');
+  for (const s of ['m', 'f']) for (const c of ['t', 'w']) for (let i = 1; i <= 6; i++) assert.ok(r.assets.includes('/img/char/' + s + i + c + '.webp'), s + i + c);
+  assert.ok(r.assets.includes('/privacy.html'), '처리방침');
   const src = fs.readFileSync(r.file, 'utf8');
   const tmp = path.join(root, 'dist', 'worker_test_img.mjs');
   fs.writeFileSync(tmp, src);
@@ -802,6 +803,8 @@ test('build: 캐릭터 그림(webp)을 바이트 그대로 보낸다', async () 
   assert.equal(res.status, 200); assert.equal(res.headers.get('content-type'), 'image/webp');
   const got = Buffer.from(await res.arrayBuffer());
   assert.ok(got.equals(fs.readFileSync(path.join(root, 'www', 'img', 'char', 'm3t.webp'))));
+  const pv = await mod.fetch(new Request('https://wm.test/privacy'), {});
+  assert.equal(pv.status, 200); assert.ok((await pv.text()).includes('운동멱살 개인정보 처리방침'));
   fs.unlinkSync(tmp);
 });
 
