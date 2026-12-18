@@ -14,6 +14,7 @@
 | `server/worker.js` | Worker 원본(ES module). `/api/*` 와 화면 파일 서빙 |
 | `server/notion_map.example.json` | 노션 DB ID 와 속성 이름표의 모양(가짜 값) |
 | `tools/build.js` | www 파일과 core.js 를 문자열로 넣은 `dist/worker.js` 를 만든다 |
+| `www/privacy.html` | 개인정보 처리방침(`/privacy`). 계정 없음, 기록은 폰에만 |
 | `tools/serve.js` | `dist/worker.js` 를 내 컴퓨터에서 띄운다(개발용). `--fake` 는 가짜 노션 |
 | `tests/run.js` | 시험. `tests/fake_notion.js` 는 가짜 노션 |
 | `docs/DESIGN.md` | 디자인 규칙(식단멱살에서 가져와 이름, 대표 색만 바꿈) |
@@ -66,4 +67,4 @@ Aside 샌드박스처럼 `C:\` 를 읽지 못하는 곳에서는 node 에 `--pre
 - 화면 시험은 REPL 브라우저(file 로 열기 + 가짜 노션)로만 했다. 안드로이드 Chrome 과 Bitwarden 자동 채움은 실제 폰에서 확인이 필요하다.
 - 실제 노션의 속성 종류(메인 운동 이름이 select 인지 rich_text 인지 등)는 `NOTION_MAP.types` 로 맞춰야 한다. 틀리면 노션이 400 을 돌려준다.
 - 휴식 타이머는 웹판에서 화면이 켜진 동안만 울린다. 화면이 잠겨도 울리는 알림은 안드로이드판에서 넣는다.
-- 캐릭터는 지금 남자 기본 티 6장만 있다. 나머지 묶음은 남자 기본 티로 보인다.
+- 캐릭터는 남녀 × 6단계 × 옷 2종(기본 티, 트레이닝복) 24장이다. 그림은 Gemini 웹앱으로 그리고 `tools/charkit.js`(Aside REPL 전용)로 흰 바탕을 지워 높이 440 webp 로 만든다.
