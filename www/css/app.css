@@ -309,3 +309,27 @@ label.btn { cursor: pointer; }
 .pr { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line2); }
 .card h2 + .pr { border-top: 0; }
 .pr b { font-size: 15px; }
+
+/* v2 2주차: 리포트 점수 도넛, 출석 히트맵, 접는 표 */
+.dn-card { display: block; width: calc(100% - 32px); text-align: left; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.dn-card h2 { margin: 0; }
+.dn-wrap { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
+.donut { width: 132px; height: 132px; flex: none; }
+.donut .dn-bg { fill: none; stroke: var(--line2); stroke-width: 16; }
+.donut .dn { fill: none; stroke-width: 16; }
+.donut .dn.b0 { stroke: #2f6bff; } .donut .dn.b1 { stroke: #8fb0ff; } .donut .dn.b2 { stroke: #4e5968; } .donut .dn.b3 { stroke: #ffaa00; }
+.donut .dn-t { font-size: 28px; font-weight: 800; fill: var(--ink); }
+.donut .dn-s { font-size: 12px; fill: var(--ink3); }
+.dn-list { flex: 1; display: grid; gap: 8px; min-width: 0; }
+.dn-row { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.dn-row i { width: 12px; height: 12px; border-radius: 999px; flex: none; }
+.dn-row i.b0 { background: #2f6bff; } .dn-row i.b1 { background: #8fb0ff; } .dn-row i.b2 { background: #4e5968; } .dn-row i.b3 { background: #ffaa00; }
+.chart .h0 { fill: var(--line2); } .chart .h1 { fill: #d6dde6; } .chart .h2 { fill: #b3c9ff; } .chart .h3 { fill: #2f6bff; } .chart .h4 { fill: #13328a; }
+.chart rect.tdy { stroke: var(--ink); stroke-width: 2; }
+.legend i.h1 { background: #d6dde6; } .legend i.h2 { background: #b3c9ff; } .legend i.h3 { background: #2f6bff; } .legend i.h4 { background: #13328a; }
+details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { margin: 0; }
+details.fold > summary::after { content: '열기'; font-size: 13px; color: var(--ink3); }
+details.fold[open] > summary { margin-bottom: 12px; }
+details.fold[open] > summary::after { content: '접기'; }
