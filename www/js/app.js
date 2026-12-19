@@ -28,14 +28,14 @@
     check: svg('<path d="M5 12l5 5 9-10"/>', ' stroke-width="3"'),
   };
 
-  const PROF0 = { sex: 'm', costume: 't', parts: ['하체', '가슴', '등'], sets: 10, days: 3, rest: 90 };
+  const PROF0 = { sex: 'm', costume: 't', parts: ['하체', '가슴', '등'], sets: 10, days: 3, rest: 90, lb: 'auto' };
   const S = {
     tab: 'home', mode: 'session',
     workouts: [], aliases: {}, parts: {}, goals: [], outbox: [], configured: false,
     paste: { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false },
     extras: { futsal: false, km: '', min: '', steps: '' },
     sheet: null, sheetData: null, busy: false, importMsg: '', healthMsg: '', apiBase: '',
-    rest: [], syncing: false, prof: { ...PROF0 }, routines: [], myEx: [], dataVer: 0,
+    rest: [], syncing: false, prof: { ...PROF0 }, routines: [], myEx: [], dataVer: 0, units: {}, injuries: [],
     cal: { month: '', sel: '' },
   };
   const LEVELS = ['비실이', '말랑이', '보통이', '탄탄이', '근육이', '몸짱'];
@@ -48,6 +48,12 @@
   // ---------- 불러오기 ----------
   async function loadAll() {
     S.workouts = (await store.all('workouts')).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    S.myEx = await store.getSetting('myEx', []);
+    // 예전 이름(랫풀다운(케이블), Lat Pulldown 등)을 사전 이름 하나로 묶는다. 바뀐 날만 다시 저장한다
+    for (const w of S.workouts) {
+      const fixed = canonExercises(w.exercises);
+      if (fixed !== w.exercises) { w.exercises = fixed; await store.put('workouts', w); }
+    }
     S.aliases = await store.dict('aliases');
     S.parts = await store.dict('parts');
     S.outbox = (await store.all('outbox')).sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -56,12 +62,48 @@
     S.apiBase = await store.getSetting('apiBase', '');
     S.prof = { ...PROF0, ...(await store.getSetting('profile', {})) };
     S.routines = await store.getSetting('routines', []);
-    S.myEx = await store.getSetting('myEx', []);
+    S.units = await store.getSetting('units', {});
+    S.injuries = await store.getSetting('injuries', []);
     S.configured = await api.configured();
     touch();
   }
   const sortWorkouts = () => S.workouts.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  function touch() { S.dataVer++; }
+  function touch() { S.dataVer++; unitMemo.clear(); }
+
+  // ---------- 종목 이름 하나로 (화면, 점수용. 노션에는 src 원래 이름이 간다) ----------
+  function canonName(n) {
+    const raw = String(n || '');
+    if (!raw || (S.myEx || []).some((x) => x.n === raw) || !WM.exdb || !WM.exdb.canon) return raw;
+    let t = core.tidyName(raw);
+    if (!t || core.isJunkName(t)) t = raw;
+    return WM.exdb.canon(t) || raw;
+  }
+  // 바뀐 것이 없으면 같은 배열을 돌려준다. 같은 날 같은 종목으로 모이면 세트를 잇는다
+  function canonExercises(exs) {
+    if (!Array.isArray(exs) || !exs.length) return exs;
+    let changed = false;
+    const out = [];
+    for (const ex of exs) {
+      if (!ex) continue;
+      const c = canonName(ex.name);
+      if (c !== ex.name) changed = true;
+      const same = out.find((x) => x.name === c);
+      if (same) { same.sets = (same.sets || []).concat(ex.sets || []); changed = true; continue; }
+      out.push(c !== ex.name ? { ...ex, name: c, src: ex.src || ex.name } : ex);
+    }
+    return changed ? out : exs;
+  }
+  // 무게 단위: 종목별로 고른 것 > 항상 kg 설정 > 기록이 대부분 파운드 핀이면 lb
+  const unitMemo = new Map();
+  function unitFor(name) {
+    const k = core.exKey(name);
+    if (S.units && S.units[k]) return S.units[k];
+    if (S.prof.lb === 'kg') return 'kg';
+    if (!unitMemo.has(k)) unitMemo.set(k, core.unitOf(name, S.workouts));
+    return unitMemo.get(k);
+  }
+  const wTxt = (kg, u) => (u === 'lb' ? core.toLb(kg) + 'lb' : core.fmtKg(kg) + 'kg');
+  const wNum = (kg, u) => (u === 'lb' ? core.toLb(kg) : core.round1(kg));
 
   // ---------- 작은 도구 ----------
   let toastTimer = null;
@@ -71,17 +113,18 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, ms || 3600);
   }
-  const setsLine = (sets) => (sets || []).map((s) => {
+  // name 을 주면 그 종목 단위(kg, lb)로 보인다
+  const setsLine = (sets, name) => { const u = name ? unitFor(name) : 'kg'; return (sets || []).map((s) => {
     if (s.km || (s.sec && !s.reps)) return [s.km ? s.km + 'km' : '', s.sec ? (s.sec < 120 && !s.km ? s.sec + '초' : core.round1(s.sec / 60) + '분') : ''].filter(Boolean).join(' ');
-    return (s.kg ? core.fmtKg(s.kg) + 'kg×' : '맨몸×') + (s.reps || 0) + (s.type === 'w' ? '(W)' : s.type && s.type !== 'n' ? '(' + s.type.toUpperCase() + ')' : '');
-  }).join(', ');
+    return (s.kg ? wTxt(s.kg, u) + '×' : '맨몸×') + (s.reps || 0) + (s.type === 'w' ? '(W)' : s.type && s.type !== 'n' ? '(' + s.type.toUpperCase() + ')' : '');
+  }).join(', '); };
   const optsHtml = (list, sel) => list.map((o) => '<option value="' + esc(o) + '"' + (o === sel ? ' selected' : '') + '>' + esc(o) + '</option>').join('');
   // 부위 사전: 기본 종목 사전 위에 사용자가 고른 부위를 얹는다
   const partDict = () => Object.assign({}, (WM.exdb && WM.exdb.PARTS) || {}, S.parts);
   const isLiftDay = (w) => !!w && (w.exercises || []).some((e) => !core.isCardioExercise(e.name, e.sets) && (e.sets || []).some((s) => s.reps > 0));
 
   // ---------- 점수 ----------
-  const scoreOpt = () => ({ parts: S.prof.parts, sets: S.prof.sets, days: S.prof.days, userDict: partDict() });
+  const scoreOpt = () => ({ parts: S.prof.parts, sets: S.prof.sets, days: S.prof.days, userDict: partDict(), injuries: S.injuries });
   function historyMondays() {
     const thisMon = core.mondayOf(core.todayKST());
     let from = core.addDays(thisMon, -7 * 15);
@@ -94,7 +137,7 @@
   let histCache = null, histKey = '';
   // 지난 15주와 이번 주의 주간 점수, 그 주에 보이는 등급. 마지막이 이번 주(진행 중)
   function history() {
-    const key = [S.dataVer, S.workouts.length, JSON.stringify(S.prof), S.rest.join(','), Object.keys(S.parts).length, core.todayKST()].join('|');
+    const key = [S.dataVer, S.workouts.length, JSON.stringify(S.prof), S.rest.join(','), JSON.stringify(S.injuries), Object.keys(S.parts).length, core.todayKST()].join('|');
     if (histCache && key === histKey) return histCache;
     histKey = key;
     histCache = core.scoreHistory(S.workouts, historyMondays(), scoreOpt(), S.rest);
@@ -201,6 +244,7 @@
     let h = '<div class="card"><div class="between"><h2 style="margin:0">이번 주 부위 세트</h2><button class="link" data-act="score" data-m="' + w.monday + '">점수 계산</button></div>';
     for (const p of w.parts) h += barHtml(p, w.g[p], w.goalSets, 'key');
     if (w.others.length) h += '<div style="height:4px"></div>' + w.others.map((p) => barHtml(p, w.g[p], 3, 'plain')).join('');
+    if ((w.injured || []).length) h += '<p class="xs warn" style="margin:12px 0 0">부상 모드: ' + esc(w.injured.join(', ')) + ' 쉬는 중. 이번 주 목표에서 뺐다</p>';
     h += '<p class="xs muted" style="margin:12px 0 0">' + esc(w.parts.join(', ')) + ': 주 ' + w.goalSets + '세트 목표. 다른 부위는 3세트씩 하면 균형 점수가 오른다. 본세트만 센다.</p></div>';
     return h;
   }
@@ -213,7 +257,7 @@
       const sets = exs.reduce((a, e) => a + e.sets.filter((s) => s.reps > 0).length, 0);
       const vol = exs.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.kg || 0) * (s.reps || 0), 0), 0);
       // 종목마다 세트(kg×횟수) 한 줄. 4종목까지 보이고 나머지는 「외 N종목」
-      const lines = exs.slice(0, 4).map((e) => '<div class="rw-x"><b>' + esc(e.name) + '</b> <span class="muted num">' + esc(setsLine(e.sets)) + '</span></div>').join('') + (exs.length > 4 ? '<div class="rw-x muted">외 ' + (exs.length - 4) + '종목</div>' : '');
+      const lines = exs.slice(0, 4).map((e) => '<div class="rw-x"><b>' + esc(e.name) + '</b> <span class="muted num">' + esc(setsLine(e.sets, e.name)) + '</span></div>').join('') + (exs.length > 4 ? '<div class="rw-x muted">외 ' + (exs.length - 4) + '종목</div>' : '');
       h += '<button class="rw top" data-act="gocal" data-date="' + esc(w.date) + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div>' + lines + '</div></button>';
     }
     return h + '</div>';
@@ -244,7 +288,8 @@
     let h = '<div class="panel"><div class="top"><h1>점수 계산</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ICON.close + '</button></div>';
     h += '<div class="card"><div class="between"><div><div class="small muted">' + esc(mdLabel(m) + ' ~ ' + mdLabel(core.addDays(m, 6))) + (thisWeek ? ', 진행 중' : '') + '</div><div class="big num">' + w.total + '점</div></div><span class="pill ' + (w.rest ? '' : signal(w.total)) + '">' + (w.rest ? '쉼 주' : esc(LEVELS[core.level100(w.total) - 1]) + ' 수준') + '</span></div>';
     const partLines = w.parts.map((p) => esc(p) + ' ' + w.g[p] + ' / ' + w.goalSets + '세트: ' + core.round1(w.partPts[p]) + '점').join('<br>');
-    h += row('부위 볼륨', w.vol, 60, '목표 부위 ' + w.parts.length + '개에 60점을 똑같이 나눈다.<br>' + partLines);
+    const injTxt = (w.injured || []).length ? '부상 모드로 ' + esc(w.injured.join(', ')) + ' 뺐다.<br>' : '';
+    h += row('부위 볼륨', w.vol, 60, injTxt + (w.parts.length ? '목표 부위 ' + w.parts.length + '개에 60점을 똑같이 나눈다.<br>' + partLines : '목표 부위가 모두 쉬는 중이라 운동한 날로 센다.'));
     h += row('꾸준함', w.cons, 20, '운동한 날 ' + w.days + '일 / 목표 ' + w.goalDays + '일. 유산소, 풋살만 한 날도 센다.');
     let gl = '자주 하는 종목 4개가 지난 4주 최고를 넘으면 10점, 같은 무게에서 횟수만 늘면 5점.';
     if (w.prs.length) gl = w.prs.map((p) => esc(p.name) + ' 추정 1RM ' + p.from + ' → ' + p.to + 'kg').join('<br>');
@@ -447,7 +492,7 @@
     let h = '<div class="ex"><div class="between"><span class="nm">' + esc(ex.name) + '</span>';
     if (isCardio) h += '<span class="tag">유산소 종목</span></div>';
     else h += '<select class="inp sm" style="width:auto" data-part="' + esc(ex.name) + '" aria-label="부위">' + optsHtml(core.PART_LIST, core.partOf(ex.name, partDict())) + '</select></div>';
-    h += '<div class="small muted num" style="margin-top:4px">' + esc(setsLine(ex.sets)) + '</div>';
+    h += '<div class="small muted num" style="margin-top:4px">' + esc(setsLine(ex.sets, ex.name)) + '</div>';
     if (ex.note) h += '<div class="xs muted">메모: ' + esc(ex.note) + '</div>';
     if (!isCardio) {
       const vp = core.volumePreserve(ex.sets);
@@ -648,14 +693,29 @@
       let n = 0, skip = 0, empty = 0;
       for (const r of recs) {
         const local = S.workouts.find((x) => x.date === r.date);
-        if (local && local.source !== 'notion') { skip++; continue; }
+        // 폰에서 직접 저장한 날은 그대로 둔다. 단 비교 화면에서 「노션 그대로」를 고른 날은 노션 기록으로 바꾼다
+        if (local && local.source !== 'notion') {
+          const cp = await store.get('compares', r.date);
+          if (!(cp && cp.choice === 'keep')) {
+            // 폰 기록에 메모가 없거나 시험용 Hevy 주소면 노션의 메모와 주소만 가져온다(세트는 폰 기록 그대로)
+            const nn = core.noteFromDetail(r.detail, true), hv0 = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
+            let ch = false;
+            if (!String(local.note || '').trim() && nn) { local.note = nn; ch = true; }
+            if (hv0 && (!local.hevyUrl || /\/workout\/test$/.test(local.hevyUrl)) && local.hevyUrl !== hv0[0]) { local.hevyUrl = hv0[0]; ch = true; }
+            else if (!hv0 && /\/workout\/test$/.test(local.hevyUrl || '')) { local.hevyUrl = ''; ch = true; }
+            if (ch) await store.put('workouts', local);
+            skip++; continue;
+          }
+        }
         const c0 = r.cardio || {};
         if (!Object.keys(r.sets || {}).length && !c0.min && !c0.km && !(r.types || []).includes('풋살')) {
           empty++;
           if (local) { await store.del('workouts', r.date); S.workouts = S.workouts.filter((x) => x.date !== r.date); }
           continue;
         }
-        const exercises = Object.entries(r.sets || {}).map(([name, sets]) => ({ name, note: '', sets: sets.map(([kg, reps]) => ({ kg: kg || null, reps, sec: null, km: null, type: 'n' })) }));
+        // 노션 AI 가 쓴 세부 기록의 엉터리 이름(세트별, 세트1, 60kg)을 고치고 사전 이름 하나로 묶는다
+        const fixedSets = core.repairSets(r.sets || {}, r.detail, r.mains).sets;
+        const exercises = canonExercises(Object.entries(fixedSets).map(([name, sets]) => ({ name, note: '', sets: sets.map(([kg, reps]) => ({ kg: kg || null, reps, sec: null, km: null, type: 'n' })) })));
         const c = r.cardio || {};
         const hv = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
         const w = { date: r.date, time: r.time || '', title: '노션 기록', note: core.noteFromDetail(r.detail, exercises.length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
@@ -673,16 +733,23 @@
         if (Object.prototype.hasOwnProperty.call(S.aliases, k)) continue;
         S.aliases[k] = la[k]; await store.setDict('aliases', k, la[k]); learned++;
       }
+      // 화면은 사전 이름을 쓴다. 사전 이름이 운동 목표와 이어지게 짝을 더한다(노션 목표 이름은 그대로)
+      for (const g of S.goals || []) {
+        const c = canonName(g);
+        if (!c || c === g || Object.prototype.hasOwnProperty.call(S.aliases, c) || (S.goals || []).includes(c)) continue;
+        if (core.matchGoal(c, S.goals, null).name === g) continue;
+        S.aliases[c] = g; await store.setDict('aliases', c, g); learned++;
+      }
       S.importMsg = n + '일 가져왔다' + (skip ? ', 폰 기록이 있는 ' + skip + '일은 그대로 뒀다' : '') + (empty ? ', 쉬었던 날 ' + empty + '일은 뺐다' : '') + '. 운동 목표 ' + S.goals.length + '개' + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
       await store.setSetting('lastSync', Date.now());
     } catch (e) { S.importMsg = '가져오지 못했다: ' + e.message; }
     const o2 = $('#importOut'); if (o2) o2.textContent = S.importMsg;
   }
   // 앱을 열 때: 처음이면 올해 기록 전부, 아니면 최근 3주를 노션에서 다시 읽는다(노션 AI 로 넣은 날도 홈에 뜨게)
-  const IMPORT_VER = 3;
+  const IMPORT_VER = 5;
   async function autoSync() {
     if (!S.configured || S.syncing) return;
-    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용)
+    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용). 4: 엉터리 종목 이름 고치기, 사전 이름 하나로. 5: 폰 기록에 빠진 노션 메모 채우기
     const ver = await store.getSetting('importVer', 0);
     const first = !S.workouts.some((w) => w.source === 'notion') || ver < IMPORT_VER;
     S.syncing = true; if (first && S.tab === 'home') render();
@@ -800,7 +867,7 @@
   WM.mods = WM.mods || {};
   WM.ui = {
     S, core, store, api, $, esc, toast, render, renderSheet, openSheet, closeSheet, goTab, mdLabel, dowOf, DOW, toNum, nonEmpty, ICON, LEVELS,
-    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, extrasCardio,
+    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, extrasCardio,
   };
 
   // ---------- 시작 ----------

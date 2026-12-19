@@ -6,7 +6,8 @@
   const S = ui.S, esc = ui.esc;
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
-  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince'];
+  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries'];
+  const INJ_WEEKS = [[1, '1주'], [2, '2주'], [4, '4주'], [6, '6주'], [8, '8주']];
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
   const NOTION_TPL_URL = 'https://minsssul.notion.site/a22e6a3263da4504b768d5a08cf7daa2';
   const PRIVACY_URL = /workers\.dev$/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
@@ -29,7 +30,9 @@
     h += '<div class="field"><span>부위마다 주 목표 세트</span>' + seg('sets', [[6, '초보 6'], [10, '보통 10'], [14, '상급 14']]) + '</div>';
     h += '<div class="field"><span>주 목표 운동 일수</span>' + seg('days', [[2, '2일'], [3, '3일'], [4, '4일'], [5, '5일']]) + '</div>';
     h += '<div class="field" style="margin-bottom:0"><span>휴식 타이머</span>' + seg('rest', [[60, '60초'], [90, '90초'], [120, '2분'], [180, '3분']]) + '</div>';
-    h += '<p class="xs muted" style="margin:12px 0 0">목표를 바꾸면 지난 주 점수도 새 목표로 다시 계산한다.</p></div>';
+    h += '<div class="field" style="margin-bottom:0"><span>무게 단위</span>' + seg('lb', [['auto', '자동 (파운드 머신은 lb)'], ['kg', '항상 kg']]) + '</div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">목표를 바꾸면 지난 주 점수도 새 목표로 다시 계산한다. 무게 단위는 기록 화면 종목 카드에서 종목마다 바꿀 수도 있다.</p></div>';
+    h += injuryHtml();
     // 루틴, 내 종목
     h += '<div class="card"><h2>루틴</h2>';
     h += S.routines.length ? S.routines.map((r) => '<div class="li"><div class="grow"><b>' + esc(r.name) + '</b><div class="xs muted">' + esc(r.exs.map((e) => e.name + ' ' + e.n + '세트').join(', ')) + '</div></div><button class="link" data-act="myrtdel" data-id="' + esc(r.id) + '">빼기</button></div>').join('') : '<p class="small muted" style="margin:0">기록 화면에서 「루틴으로 저장」을 누르면 여기에 생긴다.</p>';
@@ -62,6 +65,23 @@
     return h;
   }
 
+  // 부상 모드: 부위와 기간. 그 기간에는 주간 점수 목표에서 그 부위를 뺀다
+  function injuryHtml() {
+    const today = core.todayKST(), D = S.injDraft || (S.injDraft = { part: '하체', weeks: 4 });
+    const list = (S.injuries || []).map((x, i) => ({ ...x, i })).filter((x) => !x.to || x.to >= core.addDays(today, -28));
+    let h = '<div class="card"><h2>부상 모드</h2>';
+    if (list.length) h += list.map((x) => {
+      const on = (!x.from || x.from <= today) && (!x.to || x.to >= today);
+      return '<div class="li"><div class="grow"><b>' + esc(x.part) + '</b> <span class="xs ' + (on ? 'warn' : 'muted') + '">' + (on ? '쉬는 중' : x.to < today ? '끝남' : '예정') + '</span><div class="xs muted">' + esc(ui.mdLabel(x.from)) + ' ~ ' + esc(x.to ? ui.mdLabel(x.to) : '끝날 때까지') + (x.memo ? ', ' + esc(x.memo) : '') + '</div></div>' +
+        (on ? '<button class="link" data-act="myinjend" data-i="' + x.i + '">끝내기</button>' : '') + '<button class="link" data-act="myinjdel" data-i="' + x.i + '">빼기</button></div>';
+    }).join('');
+    h += '<div class="field"' + (list.length ? '' : ' style="margin-top:0"') + '><span>다친 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (D.part === p ? ' on' : '') + '" data-act="myinjpart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
+    h += '<div class="field"><span>쉬는 기간 (오늘부터)</span><div class="seg2">' + INJ_WEEKS.map(([v, l]) => '<button class="' + (D.weeks === v ? 'on' : '') + '" data-act="myinjwk" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
+    h += '<button class="btn sub sm" data-act="myinjadd">부상 등록</button>';
+    h += '<p class="xs muted" style="margin:12px 0 0">쉬는 부위는 주간 점수 목표에서 빠지고 부위 볼륨 60점을 남은 목표 부위로 나눈다. 기록 화면에서 그 부위 종목에 표시가 뜬다.</p></div>';
+    return h;
+  }
+  async function saveInjuries() { await store.setSetting('injuries', S.injuries); ui.touch(); ui.render(); }
   async function saveProf() { await store.setSetting('profile', S.prof); ui.touch(); }
   async function exportBackup() {
     const data = { app: 'workout-mugsal', ver: 1, at: new Date().toISOString(), workouts: await store.all('workouts'), settings: {}, parts: await store.dict('parts'), aliases: await store.dict('aliases') };
@@ -180,6 +200,8 @@
     if (a === 'myset') {
       const k = ds.k, v = ds.v;
       S.prof[k] = ['sets', 'days', 'rest'].includes(k) ? +v : v;
+      // 항상 kg 를 고르면 종목마다 고른 단위도 지운다
+      if (k === 'lb' && v === 'kg' && Object.keys(S.units || {}).length) { S.units = {}; await store.setSetting('units', {}); }
       await saveProf(); ui.render(); return true;
     }
     if (a === 'mypart') {
@@ -188,6 +210,15 @@
       else P.parts = PARTS6.filter((x) => x === p || P.parts.includes(x));
       await saveProf(); ui.render(); return true;
     }
+    if (a === 'myinjpart') { S.injDraft.part = ds.v; ui.render(); return true; }
+    if (a === 'myinjwk') { S.injDraft.weeks = +ds.v; ui.render(); return true; }
+    if (a === 'myinjadd') {
+      const D = S.injDraft, from = core.todayKST();
+      S.injuries = (S.injuries || []).concat([{ part: D.part, from, to: core.addDays(from, D.weeks * 7 - 1), memo: '' }]);
+      await saveInjuries(); ui.toast(D.part + ' 부상 모드를 켰다(' + D.weeks + '주)'); return true;
+    }
+    if (a === 'myinjend') { const x = S.injuries[+ds.i]; if (x) { x.to = core.addDays(core.todayKST(), -1) < x.from ? x.from : core.addDays(core.todayKST(), -1); await saveInjuries(); ui.toast(x.part + ' 부상 모드를 끝냈다'); } return true; }
+    if (a === 'myinjdel') { S.injuries.splice(+ds.i, 1); await saveInjuries(); return true; }
     if (a === 'myrtdel') { S.routines = S.routines.filter((r) => r.id !== ds.id); await store.setSetting('routines', S.routines); ui.render(); return true; }
     if (a === 'myexdel') { S.myEx.splice(+ds.i, 1); await store.setSetting('myEx', S.myEx); ui.render(); return true; }
     if (a === 'mybackup') { await exportBackup(); return true; }

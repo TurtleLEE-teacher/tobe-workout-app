@@ -270,7 +270,10 @@
       .replace(/[:\s]+$/, '')
       .trim();
   }
-  function parseLegacyDetail(text, fallbackName) {
+  // opt.ctx: 줄 단위 맥락 읽기(앱 화면용 repairSets 가 쓴다). 제목 줄(숫자 없는 종목 이름)을 기억해 「세트별:」, 「세트1:」 줄을 그 종목에 붙이고,
+  //   「평균」, 「환산」 요약 줄은 세트로 읽지 않고, 무게×횟수와 무게: 횟수 목록이 한 줄에 섞여 있으면 둘 다 읽는다
+  function parseLegacyDetail(text, fallbackName, opt) {
+    const ctx = !!(opt && opt.ctx);
     const res = {};
     const add = (name, sets) => {
       name = cleanLegacyName(name);
@@ -280,12 +283,27 @@
       return true;
     };
     let cur = '';
-    const chunks = String(text || '').replace(/\r/g, '').split(/\n|\s\|\s|(?=\[)|\.\s+(?=[가-힣A-Za-z\[])|\s\/\s(?=[가-힣A-Za-z\[])|\s\u00b7\s/);
+    let src = String(text || '').replace(/\r/g, '');
+    if (ctx) src = src.replace(/【([^】]+)】/g, '[$1]');
+    const chunks = src.split(/\n|\s\|\s|(?=\[)|\.\s+(?=[가-힣A-Za-z\[])|\s\/\s(?=[가-힣A-Za-z\[])|\s\u00b7\s/);
     for (let s of chunks) {
       s = String(s || '').trim().replace(/^[-\u2022]\s*/, '');
       if (!s || LEG_SKIP.test(s)) continue;
+      if (ctx) {
+        if (/^(?:→|평균|환산|요약|코멘트|총\s)/.test(s)) continue;
+        // 숫자 없는 짧은 줄은 종목 제목이다(스쿼트(바벨), 숄더머신(머신))
+        if (!/\d/.test(s) && /[가-힣A-Za-z]{2}/.test(s) && s.length <= 40 && !/^\[/.test(s) && !/[:：]\s*\S/.test(s)) {
+          const t = tidyName(cleanLegacyName(s));
+          if (t && !isJunkName(t) && !LEG_CARDIO.test(t)) cur = t;
+          continue;
+        }
+        s = s.split(/→\s*(?=평균|환산|총|Vol|요약|볼륨|가중)/i)[0];
+      }
       const bm = s.match(/^\[([^\]]+)\]\s*(.*)$/);
-      if (bm) { cur = cleanLegacyName(bm[1]); s = bm[2]; }
+      if (bm) {
+        if (!ctx || !/^(?:근력|유산소|세부|메인\s*\d*|요약)/.test(bm[1].trim())) cur = ctx ? tidyName(cleanLegacyName(bm[1])) : cleanLegacyName(bm[1]);
+        s = bm[2];
+      }
       // 요약 괄호와 요약 꼬리, 빈 봉 워밍업은 뺀다
       s = s.replace(/\((?=[^)]*(?:총|평균|볼륨|Vol|세트|※|휴식))[^)]*\)/gi, ' ');
       s = s.split(/→\s*(?=총|Vol)|총\s*Vol|총\s*볼륨|총볼륨/i)[0];
@@ -296,6 +314,14 @@
       const mark = (i) => { if (first < 0 || i < first) first = i; };
       // ① 무게×세트 (횟수 목록)
       for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*kg\s*[×xX]\s*(\d+)\s*세트\s*\(([\d,\s/]+)\)/g)) { mark(m.index); for (const r of m[3].split(/[,/]/)) sets.push([+m[1], parseInt(r, 10)]); }
+      if (!sets.length && ctx) {
+        // ②+③ 섞인 줄(60kg: 11/10/10/8, 70kg×6)은 둘 다 읽어 순서대로 둔다
+        const got = [];
+        for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(?:kg)?\s*[×xX]\s*(\d+)(?!\s*세트|\d)/g)) got.push([m.index, [[+m[1], +m[2]]]]);
+        for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*kg\s*:?\s*(\d+(?:\s*\/\s*\d+)*)(?![\d.]*\s*(?:kg|[×xX]|km|분|초|세트))/g)) got.push([m.index, m[2].split('/').map((r) => [+m[1], parseInt(r, 10)])]);
+        got.sort((a, b) => a[0] - b[0]);
+        for (const [i, ss] of got) { mark(i); sets.push(...ss); }
+      }
       if (!sets.length) {
         // ② 무게×횟수 짝
         for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(?:kg)?\s*[×xX]\s*(\d+)(?!\s*세트|\d)/g)) { mark(m.index); sets.push([+m[1], +m[2]]); }
@@ -311,7 +337,8 @@
       }
       if (!sets.length) continue;
       let name = cleanLegacyName(s.slice(0, Math.max(0, first)));
-      if (!name || !/[가-힣A-Za-z]{2}/.test(name)) name = cur || fallbackName || '';
+      if (ctx) name = tidyName(name);
+      if (!name || !/[가-힣A-Za-z]{2}/.test(name) || (ctx && isJunkName(name))) name = cur || fallbackName || '';
       if (LEG_CARDIO.test(name)) continue;
       add(name, sets);
     }
@@ -366,6 +393,158 @@
     const out = [];
     for (const [k, n] of Object.entries(declared)) if (sets[k] && sets[k].length !== n) out.push(`${k}: 요약 ${n}세트 ≠ 읽음 ${sets[k].length}세트`);
     return out;
+  }
+
+  // ---------- 2-2. 종목 이름 고치기 (앱 화면, 점수용. 노션에 가는 글과 헬스 코치 숫자는 바꾸지 않는다) ----------
+  // 노션 AI 가 쓴 세부 기록에서 읽은 이름에 붙은 꼬리(메인 번호, 세트별, 세트 수, 원명, 신규운동)와 괄호 기호를 뗀다
+  function tidyName(raw) {
+    let s = String(raw || '').replace(/[\u00a0\u200b\u2007\u2009\u202f]/g, ' ').trim();
+    s = s.replace(/^[\s\-\u2022*]+/, '').replace(/^\[(?:메인|세부)\s*\d*\]\s*/, '').replace(/[【】]/g, '');
+    if (/\.\s/.test(s)) s = s.split(/\.\s+/).pop();
+    s = s.replace(/^메인\s*\d\s*/, '')
+      .replace(/\((?:메인|세부)\s*\d?\)/g, '')
+      .replace(/\((?:신규\s*운동|맨몸|BW|복근)\)/gi, '')
+      .replace(/\s*\d+\s*세트.*$/, '')
+      .replace(/\s*[\u2014\u2013=].*$/, '')
+      .replace(/\s*\(\s*원명.*$/, '')
+      .replace(/\s*(?:세트별|워밍업)\s*$/, '')
+      .replace(/\s+\d+(?:\.\d+)?\s*kg$/i, '')
+      .replace(/[,;:.\s]+$/, '').replace(/\s{2,}/g, ' ').trim();
+    return s;
+  }
+  const JUNK_NAME = /^(?:세트\s*\d*|세트별|평균.*|환산.*|워밍업.*|요약.*|총\s.*|\d.*)$/;
+  function isJunkName(s) { s = String(s || '').trim(); return !s || !/[가-힣A-Za-z]{2}/.test(s) || JUNK_NAME.test(s); }
+  const EQ_WORD = /^(?:머신|케이블|바벨|덤벨|스미스(?:\s*머신)?|밴드|machine|cable|barbell|dumbbell|smith)$/i;
+  const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // 쉼표에서 잘린 이름 조각(「후면 삼각근)」, 「ISO)」)과 「이름(원명」을 세부 기록 원문에서 다시 찾는다
+  function unfragment(key, detail) {
+    const k = String(key || '').trim(), text = String(detail || '');
+    const om = k.match(/^(.*?)\s*\(\s*원명$/);
+    if (om) {
+      const mm = text.match(new RegExp(escRe(k) + '\\s*:\\s*([^\\n]*?\\))\\)\\s*:'));
+      return mm ? mm[1].trim() : om[1].trim();
+    }
+    if (!/\)$/.test(k) || k.includes('(')) return k;
+    const i = text.indexOf(k);
+    if (i < 0) return k;
+    const st = Math.max(text.lastIndexOf('\n', i), text.lastIndexOf('|', i), text.lastIndexOf('\u2022', i), text.lastIndexOf(']', i)) + 1;
+    const m = text.slice(st, i + k.length).match(/^\s*(.*?)\(([^()]*)\)\s*$/);
+    if (!m || !m[1].trim()) return k;
+    const first = m[2].split(/[,/]/)[0].trim();
+    return EQ_WORD.test(first) ? m[1].trim() + ' (' + first + ')' : m[1].trim();
+  }
+  // 노션 한 날의 세트 묶음(이름 > 세트)을 고친다. 이름을 다듬고, 「세트별」, 「세트1」, 「60kg」 같은 엉터리 이름이 있으면
+  //   줄 단위 맥락 읽기로 다시 읽는다. 그래도 못 고치면 앞 종목(없으면 메인 1)에 붙이고 「평균」 줄은 버린다
+  function repairSets(sets, detail, mains) {
+    const keys = Object.keys(sets || {});
+    if (!keys.length) return { sets: {}, fixed: false };
+    const fb = (mains || []).find((m) => m && m.name && !LEG_CARDIO.test(m.name));
+    const out = {}, list = [];
+    let junk = 0, fixed = false, total = 0;
+    for (const k of keys) {
+      const n = tidyName(unfragment(k, detail));
+      if (n !== k) fixed = true;
+      const bad = isJunkName(n), avg = /^(?:평균|환산|요약)/.test(n);
+      if (bad) junk++; else (out[n] = out[n] || []).push(...sets[k]);
+      if (!avg) total += (sets[k] || []).length;
+      list.push({ k, n, bad, avg });
+    }
+    if (!junk) return { sets: out, fixed };
+    const lg = parseLegacyDetail(detail, fb ? tidyName(fb.name) : '', { ctx: true });
+    const lgKeys = Object.keys(lg);
+    const lgTotal = lgKeys.reduce((a, k) => a + lg[k].length, 0);
+    if (lgKeys.length && !lgKeys.some((k) => isJunkName(tidyName(k))) && lgTotal >= Math.ceil(total * 0.6)) {
+      const o2 = {};
+      for (const k of lgKeys) { const n = tidyName(k); (o2[n] = o2[n] || []).push(...lg[k]); }
+      return { sets: o2, fixed: true };
+    }
+    const o3 = {};
+    let prev = fb ? tidyName(fb.name) : '';
+    for (const x of list) {
+      if (x.avg) continue;
+      const n = x.bad ? prev : x.n;
+      if (!n) continue;
+      (o3[n] = o3[n] || []).push(...sets[x.k]);
+      if (!x.bad) prev = x.n;
+    }
+    return { sets: o3, fixed: true };
+  }
+
+  // ---------- 2-3. 파운드 머신 (Hevy 와 같이 1lb = 1/2.2kg) ----------
+  const LB_HEVY = 2.2;
+  const toLb = (kg) => Math.round(+kg * LB_HEVY * 2) / 2;
+  const fromLb = (lb) => Math.round((+lb / LB_HEVY) * 10) / 10;
+  // 36.4kg(80lb), 40.9kg(90lb)처럼 파운드 핀을 kg 로 바꾼 값인가. 1.25kg 배수(원판 무게)는 뺀다
+  function lbLike(kg) {
+    kg = +kg;
+    if (!(kg > 0)) return false;
+    const lb = kg * LB_HEVY, plate = Math.abs(kg / 1.25 - Math.round(kg / 1.25));
+    return Math.abs(lb - Math.round(lb / 5) * 5) <= 0.35 && plate > 0.03;
+  }
+  // 한 종목 기록의 무게가 대부분 파운드 핀이면 'lb'
+  function unitOf(name, workouts) {
+    const k = exKey(name);
+    let n = 0, lb = 0;
+    for (let i = (workouts || []).length - 1; i >= 0 && n < 40; i--) {
+      for (const ex of workouts[i].exercises || []) {
+        if (exKey(ex.name) !== k) continue;
+        for (const s of ex.sets || []) { const kg = kgOf(s); if (!(kg > 0) || (s && s.type === 'w')) continue; n++; if (lbLike(kg)) lb++; }
+      }
+    }
+    return n >= 3 && lb / n >= 0.6 ? 'lb' : 'kg';
+  }
+
+  // ---------- 2-4. 다음 무게 추천 (점진적 과부하: 횟수를 다 채우면 무게를 올린다) ----------
+  // 목표 횟수: 단일 관절(레이즈, 플라이, 컬, 익스텐션) 10~15, 바벨과 스미스 5~8, 나머지 8~12
+  const ISO_RE = /레이즈|플라이|펙덱|버터플라이|컬|익스텐션|킥백|푸시다운|크런치|카프|어브덕션|어덕션|슈러그|풀오버|raise|fly|curl|extension/i;
+  function repRange(name) {
+    if (ISO_RE.test(name)) return [10, 15];
+    if (/바벨|스미스|barbell|smith/i.test(name)) return [5, 8];
+    return [8, 12];
+  }
+  // 한 날 한 종목의 주 무게: 최고 무게 75% 이상 세트 중 가장 많이 든 무게(같으면 무거운 쪽). 피라미드로 해도 본 무게를 잡는다
+  function workWeight(sets) {
+    const ss = (sets || []).filter((s) => repsOf(s) > 0 && !(s && s.type === 'w'));
+    const top = Math.max(0, ...ss.map(kgOf));
+    if (!top) return { kg: 0, sets: ss };
+    const cnt = new Map();
+    for (const s of ss) { const k = round1(kgOf(s)); if (k >= top * 0.75) cnt.set(k, (cnt.get(k) || 0) + 1); }
+    let best = 0, bn = 0;
+    for (const [k, n] of cnt) if (n > bn || (n === bn && k > best)) { best = k; bn = n; }
+    return { kg: best, sets: ss.filter((s) => Math.abs(kgOf(s) - best) < 0.05) };
+  }
+  // sessions: 이 종목의 지난 기록(최근 순) [{ date, sets }]. unit: 'kg' | 'lb'
+  // 돌려주는 것: { kind: up|reps|deload|bw, kg, reps, lo, hi, text, why } 또는 null
+  function nextTarget(name, sessions, unit) {
+    const last = (sessions || [])[0];
+    if (!last || !last.sets || !last.sets.length) return null;
+    const [lo, hi] = repRange(name);
+    const ww = workWeight(last.sets);
+    if (!ww.sets.length) return null;
+    const reps = ww.sets.map(repsOf);
+    const minR = Math.min(...reps), maxR = Math.max(...reps);
+    if (!(ww.kg > 0)) {
+      return { kind: 'bw', kg: 0, reps: maxR + 1, lo, hi, text: '세트마다 1회씩 더', why: '지난번 ' + reps.join(', ') + '회' };
+    }
+    const lb = unit === 'lb';
+    const step = lb ? 5 : /덤벨|dumbbell/i.test(name) ? 2 : 2.5;
+    const show = (kg) => (lb ? toLb(kg) + 'lb' : fmtKg(kg) + 'kg');
+    const addStep = (kg, d) => (lb ? fromLb(toLb(kg) + d * step) : round1(kg + d * step));
+    // 정체: 최근 3번 주 무게가 오르지 않고 그 무게 총 횟수도 늘지 않았다
+    const hist = (sessions || []).slice(0, 3).map((x) => workWeight(x.sets)).filter((x) => x.kg > 0);
+    if (hist.length === 3 && minR < hi) {
+      const sum = (x) => x.sets.reduce((a, s) => a + repsOf(s), 0);
+      const flat = hist[0].kg <= hist[2].kg + 1e-9 && hist[1].kg <= hist[2].kg + 1e-9 && sum(hist[0]) <= sum(hist[2]) && sum(hist[1]) <= sum(hist[2]);
+      if (flat) {
+        const kg = lb ? fromLb(Math.max(step, Math.round((toLb(ww.kg) * 0.9) / step) * step)) : Math.max(step, Math.round((ww.kg * 0.9) / step) * step);
+        return { kind: 'deload', kg, reps: Math.min(hi, lo + 2), lo, hi, text: show(kg) + '로 내려 다시 쌓기', why: show(ww.kg) + '에서 3번 제자리다' };
+      }
+    }
+    if (minR >= hi) {
+      const kg = addStep(ww.kg, 1);
+      return { kind: 'up', kg, reps: lo, lo, hi, text: '다음 무게 ' + show(kg) + ', ' + lo + '회부터', why: show(ww.kg) + ' 모든 세트 ' + hi + '회 이상 채움' };
+    }
+    return { kind: 'reps', kg: ww.kg, reps: Math.min(hi, minR + 1), lo, hi, text: show(ww.kg) + ' 그대로, 세트마다 1회 더', why: '목표 ' + lo + '~' + hi + '회, 지난번 ' + reps.join(', ') + '회. 모두 ' + hi + '회가 되면 무게를 올린다' };
   }
 
   // ---------- 이름 맞추기 (헬스 코치 sameKind, nz) ----------
@@ -738,6 +917,8 @@
   const TAG_OF = { '하체': '하체', '가슴': '가슴', '등': '등', '어깨': '어깨', '후면어깨': '어깨', '복근': '복근' };
   function toDayRecord(workout, opts) {
     opts = opts || {};
+    // 앱이 이름을 사전 이름으로 바꾼 종목(src 가 원래 이름)은 노션에 원래 이름으로 보낸다(헬스 코치, 운동 목표가 그 이름을 읽는다)
+    if ((workout.exercises || []).some((ex) => ex && ex.src)) workout = { ...workout, exercises: workout.exercises.map((ex) => (ex && ex.src ? { ...ex, name: ex.src } : ex)) };
     const goalNames = opts.goalNames || [];
     const canon = (n) => canonicalName(n, goalNames, opts.aliasDict) || n;
     // 같은 운동 목표로 이어지는 종목(바벨과 스미스 머신 벤치 등)은 목표 이름으로 합쳐서 메인을 고른다
@@ -936,14 +1117,18 @@
   }
   function weekScore100(workouts, monday, opt) {
     opt = opt || {};
-    const parts = (opt.parts && opt.parts.length ? opt.parts : SCORE_GOAL.parts).filter((p) => SIX.includes(p));
+    const goalParts = (opt.parts && opt.parts.length ? opt.parts : SCORE_GOAL.parts).filter((p) => SIX.includes(p));
     const goalSets = +opt.sets || SCORE_GOAL.sets, goalDays = +opt.days || SCORE_GOAL.days;
     const sunday = addDays(monday, 6);
+    // 부상 모드: 그 주에 걸친 부상 부위는 목표와 균형에서 뺀다. 부위 볼륨 60점은 남은 목표 부위로 나눈다
+    const injured = [...new Set((opt.injuries || []).filter((x) => x && SIX.includes(x.part) && (!x.from || x.from <= sunday) && (!x.to || x.to >= monday)).map((x) => x.part))];
+    const parts = goalParts.filter((p) => !injured.includes(p));
     const g = six(weekGauge(workouts, monday, opt.userDict));
-    const per = 60 / parts.length, partPts = {};
+    const days = (workouts || []).filter((w) => w && w.date >= monday && w.date <= sunday && isActiveDay(w)).length;
+    const per = parts.length ? 60 / parts.length : 0, partPts = {};
     let vol = 0;
     for (const p of parts) { partPts[p] = round1(per * Math.min(1, g[p] / goalSets)); vol += per * Math.min(1, g[p] / goalSets); }
-    const days = (workouts || []).filter((w) => w && w.date >= monday && w.date <= sunday && isActiveDay(w)).length;
+    if (!parts.length) vol = 60 * Math.min(1, days / goalDays); // 목표 부위가 모두 부상이면 나온 날로 대신한다
     const cons = 20 * Math.min(1, days / goalDays);
     // 성장은 자주 하는 종목(지난 8주 날 수 위 4개)만 본다. 종목을 많이 한다고 성장 점수가 쉽게 나오지 않게
     const keys = new Set(opt.keyLifts || freqLifts(workouts, addDays(monday, -56), addDays(monday, -1), 4).map((x) => x.key));
@@ -958,12 +1143,12 @@
       }
     }
     const growth = prs.length ? 10 : repPrs.length ? 5 : 0;
-    const others = SIX.filter((p) => !parts.includes(p));
+    const others = SIX.filter((p) => !goalParts.includes(p) && !injured.includes(p));
     const balHit = others.filter((p) => g[p] >= 3);
     const bal = others.length ? (10 * balHit.length) / others.length : 10;
     const r = Math.round;
     const total = Math.min(100, r(vol) + r(cons) + growth + r(bal));
-    return { monday, total, vol: r(vol), cons: r(cons), growth, bal: r(bal), g, days, parts, goalSets, goalDays, partPts, prs, repPrs, others, balHit };
+    return { monday, total, vol: r(vol), cons: r(cons), growth, bal: r(bal), g, days, parts, goalSets, goalDays, partPts, prs, repPrs, others, balHit, injured };
   }
   const level100 = (avg) => LV_CUT.filter((t) => +avg >= t).length; // 1~6
   // 주마다 점수와 그 주에 보이는 등급(지난 두 주 평균, 쉼 주 뺀다). 마지막 주는 진행 중이어도 된다
@@ -1051,7 +1236,7 @@
   }
 
   return {
-    VERSION: '0.2.0', PART_LIST, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.3.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,

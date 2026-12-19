@@ -57,9 +57,14 @@
 
   // ---------- 세트 ----------
   const sv = (v) => (v === null || v === undefined || v === '' ? '' : String(v));
+  // 파운드 머신: 입력과 지난번은 lb 로 보이고 저장은 kg 로 한다(e.u === 'lb')
+  const isLb = (e) => e && e.u === 'lb';
+  const disp = (e, kg) => (isLb(e) ? core.toLb(kg) : kg);
+  const kgIn = (e, v) => { const n = toNum(v); return n === null ? null : isLb(e) ? core.fromLb(n) : n; };
+  const uName = (e) => (isLb(e) ? 'lb' : 'kg');
   const newSet = (type) => ({ kg: '', reps: '', sec: '', km: '', min: '', type: type || 'n', done: false });
-  function setFrom(s, done) {
-    return { kg: sv(s.kg), reps: sv(s.reps), sec: sv(s.sec), km: sv(s.km), min: s.sec ? sv(core.round1(s.sec / 60)) : '', type: s.type === 'w' ? 'w' : 'n', done: !!done };
+  function setFrom(s, done, e) {
+    return { kg: sv(s.kg > 0 && isLb(e) ? core.toLb(s.kg) : s.kg), reps: sv(s.reps), sec: sv(s.sec), km: sv(s.km), min: s.sec ? sv(core.round1(s.sec / 60)) : '', type: s.type === 'w' ? 'w' : 'n', done: !!done };
   }
   function prevOf(e) {
     const p = lastOf(e.name, S.rec.date, S.rec.mode === 'new');
@@ -71,21 +76,21 @@
     const cnt = n || (prev ? Math.min(prev.sets.length, 8) : m.m === 'c' ? 1 : 3);
     const sets = [];
     for (let i = 0; i < cnt; i++) sets.push(newSet(prev && prev.sets[i] && prev.sets[i].type === 'w' ? 'w' : 'n'));
-    S.rec.exs.push({ name: m.n || name, p: m.p, m: m.m, sets });
+    S.rec.exs.push({ name: m.n || name, p: m.p, m: m.m, u: m.m === 'w' ? ui.unitFor(m.n || name) : 'kg', sets });
   }
-  const prevText = (m, s) => {
+  const prevText = (m, s, e) => {
     if (!s) return '';
     if (m === 'c') return [s.km ? s.km + 'km' : '', s.sec ? core.round1(s.sec / 60) + '분' : ''].filter(Boolean).join(' ');
     if (m === 't') return s.sec ? s.sec + '초' : '';
     if (!(s.reps > 0)) return '';
-    return (s.kg > 0 ? core.fmtKg(s.kg) + '×' : m === 'b' ? '맨몸×' : '0×') + s.reps;
+    return (s.kg > 0 ? (isLb(e) ? core.toLb(s.kg) : core.fmtKg(s.kg)) + '×' : m === 'b' ? '맨몸×' : '0×') + s.reps;
   };
   function hasValue(s) { return [s.kg, s.reps, s.sec, s.km, s.min].some((v) => String(v || '').trim() !== ''); }
   // 비어 있는 입력은 지난번 값으로 채운다(체크할 때)
   function fillFromPrev(e, si, prev) {
     const s = e.sets[si], p = prev && prev.sets[si];
     if (!p) return;
-    if (e.m === 'w' || e.m === 'b') { if (s.kg === '' && p.kg > 0) s.kg = String(p.kg); if (s.reps === '' && p.reps > 0) s.reps = String(p.reps); }
+    if (e.m === 'w' || e.m === 'b') { if (s.kg === '' && p.kg > 0) s.kg = String(disp(e, p.kg)); if (s.reps === '' && p.reps > 0) s.reps = String(p.reps); }
     else if (e.m === 't') { if (s.sec === '' && p.sec > 0) s.sec = String(p.sec); }
     else { if (s.km === '' && p.km > 0) s.km = String(p.km); if (s.min === '' && p.sec > 0) s.min = String(core.round1(p.sec / 60)); }
   }
@@ -96,7 +101,7 @@
   }
   function toSave(e, s) {
     if (e.m === 'w' || e.m === 'b') {
-      const reps = Math.round(toNum(s.reps) || 0), kg = toNum(s.kg);
+      const reps = Math.round(toNum(s.reps) || 0), kg = kgIn(e, s.kg);
       return reps > 0 ? { kg: kg > 0 ? kg : null, reps, sec: null, km: null, type: s.type === 'w' ? 'w' : 'n' } : null;
     }
     if (e.m === 't') { const sec = Math.round(toNum(s.sec) || 0); return sec > 0 ? { kg: null, reps: null, sec, km: null, type: 'n' } : null; }
@@ -192,23 +197,49 @@
     const ph = (v) => (v > 0 ? ' placeholder="' + esc(String(v)) + '"' : '');
     let h = '<tr class="' + (s.done ? 'done' : '') + (si === act ? ' act' : '') + '" data-row="' + ei + '-' + si + '">';
     h += '<td class="n"><button class="sn' + (s.type === 'w' ? ' w' : '') + '" data-act="rsw" data-ei="' + ei + '" data-si="' + si + '" aria-label="워밍업 표시">' + (s.type === 'w' ? 'W' : si + 1 - e.sets.slice(0, si).filter((x) => x.type === 'w').length) + '</button></td>';
-    if (e.m !== 'c') h += '<td class="pv num">' + esc(prevText(e.m, p) || '-') + '</td>';
+    if (e.m !== 'c') h += '<td class="pv num">' + esc(prevText(e.m, p, e) || '-') + '</td>';
     const inp = (f, mode, label, phv) => '<td><input class="inp num" inputmode="' + mode + '" data-rs="' + f + '" data-ei="' + ei + '" data-si="' + si + '" value="' + esc(s[f]) + '"' + phv + ' aria-label="' + label + '"></td>';
-    if (e.m === 'w') h += inp('kg', 'decimal', '무게(kg)', ph(p && p.kg)) + inp('reps', 'numeric', '횟수', ph(p && p.reps));
+    if (e.m === 'w') h += inp('kg', 'decimal', '무게(' + uName(e) + ')', ph(p && p.kg > 0 ? disp(e, p.kg) : 0)) + inp('reps', 'numeric', '횟수', ph(p && p.reps));
     else if (e.m === 'b') h += inp('kg', 'decimal', '더한 무게(kg)', p && p.kg > 0 ? ph(p.kg) : ' placeholder="맨몸"') + inp('reps', 'numeric', '횟수', ph(p && p.reps));
     else if (e.m === 't') h += inp('sec', 'numeric', '시간(초)', ph(p && p.sec));
     else h += inp('km', 'decimal', '거리(km)', ph(p && p.km)) + inp('min', 'decimal', '시간(분)', ph(p && p.sec ? core.round1(p.sec / 60) : 0));
     h += '<td class="ck"><button class="okb' + (s.done ? ' on' : '') + '" data-act="rsdone" data-ei="' + ei + '" data-si="' + si + '" aria-label="세트 완료">' + ui.ICON.check + '</button></td></tr>';
     return h;
   }
+  // 이 종목 지난 기록(최근 순, 최대 4번). 다음 무게 추천에 쓴다
+  function sessionsOf(name) {
+    const k = core.exKey(name), out = [];
+    for (let i = S.workouts.length - 1; i >= 0 && out.length < 4; i--) {
+      const w = S.workouts[i];
+      if (w.date > S.rec.date || (S.rec.mode !== 'new' && w.date === S.rec.date)) continue;
+      const x = (w.exercises || []).find((y) => core.exKey(y.name) === k);
+      if (x && x.sets && x.sets.length) out.push({ date: w.date, sets: x.sets });
+    }
+    return out;
+  }
+  // 오늘 걸린 부상 부위
+  function injuredToday() {
+    const d = S.rec.date || core.todayKST();
+    return (S.injuries || []).filter((x) => x && (!x.from || x.from <= d) && (!x.to || x.to >= d)).map((x) => x.part);
+  }
+  function nextHtml(e, ei) {
+    if (e.m !== 'w' && e.m !== 'b') return '';
+    const nt = core.nextTarget(e.name, sessionsOf(e.name), e.u);
+    if (!nt) return '';
+    const done = e.sets.every((s) => s.done);
+    return '<div class="nexttg k-' + nt.kind + '"><div class="grow"><div class="small"><b>오늘 목표</b> ' + esc(nt.text) + '</div><div class="xs muted">' + esc(nt.why) + '</div></div>' +
+      (done ? '' : '<button class="btn sub sm" style="flex:0 0 auto;width:auto;padding:0 12px" data-act="rnext" data-ei="' + ei + '">채우기</button>') + '</div>';
+  }
   function exCardHtml(e, ei) {
     const prev = prevOf(e), act = activeOf(ei);
-    const heads = { w: ['kg', '회'], b: ['+kg', '회'], t: ['초'], c: ['km', '분'] }[e.m] || ['kg', '회'];
-    let h = '<div class="card exc"><div class="between"><div class="grow"><div class="nm">' + esc(e.name) + '</div><div class="xs muted">' + esc([e.p, M_LABEL[e.m]].filter(Boolean).join(', ')) + (prev ? ', 지난번 ' + esc(ui.mdLabel(prev.date)) : '') + '</div></div><button class="link" data-act="rxdel" data-ei="' + ei + '">빼기</button></div>';
+    const heads = { w: [uName(e), '회'], b: ['+kg', '회'], t: ['초'], c: ['km', '분'] }[e.m] || ['kg', '회'];
+    let h = '<div class="card exc"><div class="between"><div class="grow"><div class="nm">' + esc(e.name) + '</div><div class="xs muted">' + esc([e.p, M_LABEL[e.m]].filter(Boolean).join(', ')) + (prev ? ', 지난번 ' + esc(ui.mdLabel(prev.date)) : '') + '</div></div>' + (e.m === 'w' ? '<button class="link" data-act="runit" data-ei="' + ei + '" aria-label="무게 단위 바꾸기">' + (isLb(e) ? 'lb' : 'kg') + ' 단위</button>' : '') + '<button class="link" data-act="rxdel" data-ei="' + ei + '">빼기</button></div>';
+    if (e.p && injuredToday().includes(e.p)) h += '<div class="xs warn" style="margin-top:4px">' + esc(e.p) + ' 부상 기간이다. 아프면 빼고, 하면 가볍게</div>';
+    h += nextHtml(e, ei);
     h += '<table class="sets2"><thead><tr><th class="n">세트</th>' + (e.m !== 'c' ? '<th class="pv">지난번</th>' : '') + heads.map((x) => '<th>' + x + '</th>').join('') + '<th class="ck"></th></tr></thead><tbody>';
     e.sets.forEach((s, si) => { h += setRowHtml(e, ei, s, si, prev, act); });
     h += '</tbody></table>';
-    if (e.m === 'w' || e.m === 'b') h += '<div class="stepper"><span class="xs muted">' + (act + 1) + '세트</span><button data-act="rstep" data-ei="' + ei + '" data-f="kg" data-d="-2.5">-2.5kg</button><button data-act="rstep" data-ei="' + ei + '" data-f="kg" data-d="2.5">+2.5kg</button><button data-act="rstep" data-ei="' + ei + '" data-f="reps" data-d="-1">-1회</button><button data-act="rstep" data-ei="' + ei + '" data-f="reps" data-d="1">+1회</button></div>';
+    if (e.m === 'w' || e.m === 'b') h += '<div class="stepper"><span class="xs muted">' + (act + 1) + '세트</span><button data-act="rstep" data-ei="' + ei + '" data-f="kg" data-d="-' + (isLb(e) ? 5 : 2.5) + '">-' + (isLb(e) ? '5lb' : '2.5kg') + '</button><button data-act="rstep" data-ei="' + ei + '" data-f="kg" data-d="' + (isLb(e) ? 5 : 2.5) + '">+' + (isLb(e) ? '5lb' : '2.5kg') + '</button><button data-act="rstep" data-ei="' + ei + '" data-f="reps" data-d="-1">-1회</button><button data-act="rstep" data-ei="' + ei + '" data-f="reps" data-d="1">+1회</button></div>';
     else if (e.m === 't') h += '<div class="stepper"><span class="xs muted">' + (act + 1) + '세트</span><button data-act="rstep" data-ei="' + ei + '" data-f="sec" data-d="-15">-15초</button><button data-act="rstep" data-ei="' + ei + '" data-f="sec" data-d="15">+15초</button></div>';
     h += '<div class="btnrow" style="margin-top:8px"><button class="btn gray sm" data-act="rsadd" data-ei="' + ei + '">세트 더하기</button>' + (e.sets.length > 1 ? '<button class="btn gray sm" style="flex:0 0 auto;width:auto;padding:0 16px" data-act="rsdel" data-ei="' + ei + '">마지막 세트 빼기</button>' : '') + '</div></div>';
     return h;
@@ -245,7 +276,7 @@
   }
   function statsOf() {
     let sets = 0, vol = 0;
-    for (const e of S.rec.exs) for (const s of e.sets) if (s.done) { sets++; vol += (toNum(s.kg) || 0) * (toNum(s.reps) || 0); }
+    for (const e of S.rec.exs) for (const s of e.sets) if (s.done) { sets++; vol += (kgIn(e, s.kg) || 0) * (toNum(s.reps) || 0); }
     return { sets, vol };
   }
   function saveBarHtml() {
@@ -362,7 +393,8 @@
     S.rec.exs = (w.exercises || []).map((e) => {
       const m = metaOf(e.name);
       const mm = core.isCardioExercise(e.name, e.sets) ? 'c' : e.sets.every((s) => !(s.reps > 0) && s.sec > 0) ? 't' : m.m === 'c' ? 'w' : m.m;
-      return { name: e.name, p: m.p, m: mm, sets: e.sets.map((s) => setFrom(s, true)) };
+      const u = mm === 'w' ? ui.unitFor(e.name) : 'kg';
+      return { name: e.name, p: m.p, m: mm, u, sets: e.sets.map((s) => setFrom(s, true, { u })) };
     });
     saveDraft();
   }
@@ -411,11 +443,31 @@
     }
     if (a === 'rstep') {
       const e = R.exs[ei], i = activeOf(ei), s = e.sets[i], f = ds.f, d = +ds.d;
-      const p = prevOf(e), pv = p && p.sets[i] ? +p.sets[i][f] || 0 : 0;
+      const p = prevOf(e), pv0 = p && p.sets[i] ? +p.sets[i][f] || 0 : 0, pv = f === 'kg' && pv0 > 0 ? disp(e, pv0) : pv0;
       const base = toNum(s[f]) !== null ? toNum(s[f]) : pv;
       let v = Math.max(0, base + d);
       v = f === 'kg' ? Math.round(v * 10) / 10 : Math.round(v);
       s[f] = String(v); R.act[ei] = i; saveDraft(); rerender(); return true;
+    }
+    if (a === 'runit') {
+      const e = R.exs[ei], to = isLb(e) ? 'kg' : 'lb';
+      // 이미 넣은 숫자도 새 단위로 바꾼다
+      for (const s of e.sets) { const kg = kgIn(e, s.kg); if (kg > 0) s.kg = String(to === 'lb' ? core.toLb(kg) : core.round1(kg)); }
+      e.u = to;
+      S.units = { ...(S.units || {}), [core.exKey(e.name)]: to };
+      await store.setSetting('units', S.units); ui.touch();
+      saveDraft(); rerender(); ui.toast(e.name + ': 이제 ' + to + ' 로 보인다'); return true;
+    }
+    if (a === 'rnext') {
+      const e = R.exs[ei], nt = core.nextTarget(e.name, sessionsOf(e.name), e.u);
+      if (!nt) return true;
+      let n = 0;
+      for (const s of e.sets) {
+        if (s.done || s.type === 'w') continue;
+        if (nt.kg > 0) s.kg = String(disp(e, nt.kg));
+        s.reps = String(nt.reps); n++;
+      }
+      saveDraft(); rerender(); ui.toast(n ? '남은 ' + n + '세트에 목표를 넣었다' : '채울 세트가 없다'); return true;
     }
     if (a === 'rmore') { R.more = true; rerender(); return true; }
     if (a === 'rfinish') { await finish(false); return true; }

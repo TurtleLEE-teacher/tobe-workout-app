@@ -27,7 +27,7 @@
     let h = '<div class="card"><div class="between"><h2 style="margin:0">' + esc(ui.mdLabel(d)) + ' (' + esc(ui.dowOf(d)) + ')</h2>' + (w && S.configured ? '<span class="tag">' + (w.source === 'notion' ? '노션 기록' : '폰 기록') + '</span>' : '') + '</div>';
     if (w && core.isActiveDay(w)) {
       h += '<div style="margin-top:8px">';
-      for (const e of w.exercises || []) h += '<div class="ex"><div class="nm">' + esc(e.name) + '</div><div class="small muted num">' + esc(ui.setsLine(e.sets)) + '</div></div>';
+      for (const e of w.exercises || []) h += '<div class="ex"><div class="nm">' + esc(e.name) + '</div><div class="small muted num">' + esc(ui.setsLine(e.sets, e.name)) + '</div></div>';
       const c = w.cardio || {};
       if (w.futsal || c.min || c.km) h += '<div class="ex"><div class="nm">' + [w.futsal ? '풋살' : '', c.min || c.km ? '유산소' : ''].filter(Boolean).join(', ') + '</div><div class="small muted num">' + esc([c.min ? c.min + '분' : '', c.km ? c.km + 'km' : '', c.steps ? core.fmtInt(c.steps) + '보' : ''].filter(Boolean).join(', ')) + '</div></div>';
       if (w.note) h += '<div class="xs muted" style="margin-top:8px;white-space:pre-line">메모: ' + esc(w.note) + '</div>';

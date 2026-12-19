@@ -191,5 +191,45 @@
     }
     return best && bs >= 60 ? best.n : null;
   }
-  return { LIST, PARTS, TABS, tabOf, find, search, norm, fromEnglish };
+  // ---------- 기록에 쌓인 여러 이름을 사전 이름 하나로 ----------
+  // 랫풀다운(케이블), 렛 풀다운(케이블), Lat Pulldown (Cable) → 랫 풀다운 (케이블). 못 찾으면 들어온 이름 그대로
+  const EQ_KO = [[/스미스|smith/i, '스미스'], [/바벨|barbell|ez ?bar/i, '바벨'], [/덤벨|dumbbell/i, '덤벨'], [/케이블|cable/i, '케이블'], [/머신|machine|원판|plate|레버|lever/i, '머신'], [/밴드|band/i, '밴드']];
+  const eqOf = (s) => { for (const [re, q] of EQ_KO) if (re.test(s)) return q; return ''; };
+  const ck = (s) => String(s || '').toLowerCase().replace(/\s+/g, '').replace(/렛/g, '랫').replace(/래터럴|레터랄|레토럴/g, '레터럴').replace(/^iso/, '아이소').replace(/밴치/g, '벤치').replace(/컴$/, '컬');
+  const split = (s) => { const m = /^(.*?)\s*\((.*)\)\s*$/.exec(String(s || '').trim()); return m ? [m[1], m[2]] : [String(s || '').trim(), '']; };
+  const BY_BASE = new Map();
+  for (const e of LIST) { const k = ck(split(e.n)[0]); if (!BY_BASE.has(k)) BY_BASE.set(k, []); BY_BASE.get(k).push(e); }
+  // 사전과 이름이 달라 기계가 못 잇는 것(괄호 밖 이름 기준)
+  const MANUAL = {
+    '숄더머신': '숄더 프레스 (머신)', '숄더프레스': '숄더 프레스 (머신)', '시티드숄더프레스': '숄더 프레스 (머신)', '아이소숄더프레스': '숄더 프레스 (머신)',
+    '암풀다운': '암 풀다운 (케이블)', '스트레이트암풀다운': '암 풀다운 (케이블)',
+    '펙덱': '버터플라이 (펙덱)', '펙덱플라이': '버터플라이 (펙덱)', '버터플라이펙덱': '버터플라이 (펙덱)', '버터플라이펙덱플라이': '버터플라이 (펙덱)',
+    '레터럴체스트프레스': '아이소 래터럴 체스트 프레스 (머신)',
+    '인클라인체스트': '인클라인 체스트 프레스 (머신)',
+    '덤벨프레스': '벤치 프레스 (덤벨)', '덤벨벤치프레스': '벤치 프레스 (덤벨)',
+    '풀업': '턱걸이', '랫풀다운머신': '랫 풀다운 (머신)',
+  };
+  const memo = new Map();
+  function canon(name) {
+    const raw = String(name || '').trim();
+    if (!raw) return raw;
+    if (memo.has(raw)) return memo.get(raw);
+    const done = (v) => { memo.set(raw, v); return v; };
+    const hit = find(raw);
+    if (hit) return done(hit.n);
+    const [base, inner] = split(raw);
+    // 영어 이름(괄호 안에 한글 설명이 있으면 괄호 밖 이름)
+    const enName = fromEnglish(raw) || (inner && /[가-힣]/.test(inner) ? fromEnglish(base) : null);
+    if (enName) return done(enName);
+    const kb = ck(base);
+    if (MANUAL[kb]) return done(MANUAL[kb]);
+    const eq = eqOf(inner);
+    const cands = BY_BASE.get(kb) || [];
+    if (cands.length) {
+      if (eq) { const e = cands.find((c) => c.q === eq || (eq === '스미스' && /스미스/.test(c.n))); if (e) return done(e.n); if (cands.length === 1 && (cands[0].q === '기타' || cands[0].q === '맨몸' || !/\(/.test(cands[0].n))) return done(cands[0].n); return done(raw); }
+      return done(cands[0].n); // 기구를 안 적었으면 사전 첫 기구(벤치 프레스는 바벨, 랫 풀다운은 케이블)
+    }
+    return done(raw);
+  }
+  return { LIST, PARTS, TABS, tabOf, find, search, norm, fromEnglish, canon };
 });
