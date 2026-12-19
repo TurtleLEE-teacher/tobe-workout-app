@@ -345,3 +345,36 @@ details.fold[open] > summary::after { content: '접기'; }
 .nexttg.k-deload { background: #ffeedf; }
 .xs.warn, .small.warn { color: #d0620a; }
 .inj-li { display: flex; align-items: center; gap: 8px; }
+
+/* 마이 목록: 식단멱살 마이와 같은 틀(아이콘 타일 + 이름 + 지금 값 + 꺾쇠). 2026-12-19 0.4.0 */
+.list { background: var(--card); border-radius: var(--r); margin: 0 16px 12px; box-shadow: var(--sh); overflow: hidden; }
+.list .li { display: flex; align-items: center; gap: 12px; width: 100%; padding: 16px 18px; border-top: 0; border-bottom: 1px solid var(--line2); text-align: left; font-size: 15px; color: var(--ink); text-decoration: none; cursor: pointer; }
+.list .li:last-child { border-bottom: 0; }
+.list .li:active { background-color: var(--line2); }
+.list .li .sub { display: block; margin-top: 2px; font-size: 13px; color: var(--ink3); }
+.lic { width: 34px; height: 34px; border-radius: var(--r2); display: flex; align-items: center; justify-content: center; flex: none; }
+.lic .ico { width: 20px; height: 20px; }
+.lv { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none; font-size: 13px; color: var(--ink3); }
+.lv .ico { width: 18px; height: 18px; }
+.lv.on { color: var(--pri-d); font-weight: 700; }
+.prof, .goalc { width: 100%; text-align: left; color: var(--ink); }
+.prof .row { gap: 12px; }
+.prof-img { width: 56px; height: auto; flex: none; }
+.prof-n { display: block; font-size: 17px; }
+.goal-big { display: block; margin: 2px 0; font-size: 20px; font-weight: 800; }
+.pnote { margin: 4px 20px 12px; }
+
+/* 하위 화면: 시트 자리를 화면 전체로 쓰고 왼쪽 위에 뒤로 버튼(식단멱살 페이지와 같은 머리) */
+#sheet.pg { display: block; overflow-y: auto; background: var(--bg); }
+#sheet.pg .panel { max-height: none; min-height: 100%; margin: 0 auto; border-radius: 0; padding: 0 0 calc(32px + var(--safe-b)); }
+.phead { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px; height: calc(56px + var(--safe-t)); padding: var(--safe-t) 8px 0; margin-bottom: 4px; background: var(--bg); }
+.phead .t { flex: 1; margin-right: 44px; text-align: center; font-size: 17px; font-weight: 800; }
+.card.about { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 28px 20px; text-align: center; }
+.card.about img { width: 72px; height: auto; }
+.about-n { margin-top: 8px; font-size: 20px; }
+.about-upd { margin-top: 12px; width: 100%; }
+
+/* 홈 맨 위 새 버전 카드(식단멱살과 같은 자리) */
+.card.upd { display: flex; align-items: center; gap: 12px; padding: 16px; background: var(--pri-l); box-shadow: none; }
+.card.upd .grow b { display: block; font-size: 15px; }
+.card.upd .btn { width: auto; padding: 0 16px; flex: none; }
