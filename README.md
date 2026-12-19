@@ -9,20 +9,29 @@
 
 | 길 | 하는 일 |
 |---|---|
-| `www/` | 화면. `index.html`, `css/app.css`, `js/core.js`(순수 함수, 점수), `js/exdb.js`(종목 사전 120개), `js/store.js`(IndexedDB), `js/api.js`, `js/app.js`(셸, 홈, 리포트, 점수 시트, 저장), `js/rec.js`(기록 화면, 휴식 타이머, 루틴), `js/cal.js`(캘린더), `js/my.js`(마이, 백업) |
+| `www/` | 화면. `index.html`, `css/app.css`, `js/core.js`(순수 함수, 점수), `js/exdb.js`(종목 사전 120개), `js/store.js`(IndexedDB), `js/api.js`, `js/app.js`(셸, 홈, 리포트, 점수 시트, 저장), `js/rec.js`(기록 화면, 휴식 타이머, 루틴), `js/cal.js`(캘린더), `js/my.js`(마이: 목록과 하위 화면, 백업, 앱 정보), `js/fresh.js`(웹판 새 배포 감지) |
 | `www/img/char/` | 캐릭터. `{성별 m,f}{등급 1~6}{옷 t,w}.webp` |
-| `server/worker.js` | Worker 원본(ES module). `/api/*` 와 화면 파일 서빙 |
+| `server/worker.js` | Worker 원본(ES module). `/api/*`, 새 버전 확인 `/app/latest`, 설치 파일 `/app/apk`, 화면 파일 서빙 |
 | `server/notion_map.example.json` | 노션 DB ID 와 속성 이름표의 모양(가짜 값) |
 | `tools/build.js` | www 파일과 core.js 를 문자열로 넣은 `dist/worker.js` 를 만든다 |
 | `www/privacy.html` | 개인정보 처리방침(`/privacy`). 계정 없음, 기록은 폰에만 |
 | `tools/serve.js` | `dist/worker.js` 를 내 컴퓨터에서 띄운다(개발용). `--fake` 는 가짜 노션 |
 | `tests/run.js` | 시험. `tests/fake_notion.js` 는 가짜 노션 |
 | `docs/DESIGN.md` | 디자인 규칙(식단멱살에서 가져와 이름, 대표 색만 바꿈) |
-| `www/js/native.js` | 안드로이드 앱에서만 쓰는 도우미(백업 파일 저장, 뒤로 가기, 바깥 주소 열기). 웹판에서는 아무것도 하지 않는다 |
+| `www/js/native.js` | 안드로이드 앱에서만 쓰는 도우미(백업 파일 저장, 뒤로 가기, 바깥 주소 열기, 앱 버전, 다시 열림). 웹판에서는 아무것도 하지 않는다 |
 | `capacitor.config.json`, `package.json` | 안드로이드 앱 설정과 플러그인(앱, 브라우저, 파일, 공유, 로컬 알림) |
 | `tools/prep-app.js` | 앱 빌드 때 Pretendard 글꼴을 앱 안에 넣고 index.html 의 CDN 링크를 바꾼다(앱은 바깥 서버에 접속하지 않는다) |
 | `tools/patch-android.js`, `tools/make-icons.js` | 권한(알림, 정확한 시각, 진동), 버전 번호, 아이콘(반반 얼굴), 알림 아이콘(흰 덤벨), 시작 화면 |
 | `.github/workflows/android.yml` | GitHub Actions 로 AAB(Play 업로드용)와 APK(폰 확인용)를 만들어 릴리스 `app-latest` 에 올린다 |
+
+## 0.4.0 (2026-12-19)
+
+- 새 버전 안내(식단멱살과 같은 방식): APK 로 설치한 앱은 열 때와 다시 돌아올 때(6시간에 한 번) `/app/latest` 를 묻고, 릴리스 번호가 내 빌드보다 크면 홈 맨 위에 「새 버전 1.0.N이 나왔어요」 카드와 마이 > 앱 정보에 받기 버튼을 띄운다. 누르면 `/app/apk` 로 설치 파일을 받는다.
+- Play 설치본은 묻지 않는다: Actions 가 APK 를 먼저 만들고, 그다음 `channel.json` 에 `{"channel":"play"}` 를 써서 AAB 를 만든다. Play 판은 Play 스토어가 업데이트를 맡는다(서명이 달라 APK 를 덮어 설치할 수 없다).
+- 릴리스 본문 첫 줄은 마지막 커밋 첫 줄을 「새 소식: …」으로 쓴다. 앱 정보 화면에 그 줄이 보인다.
+- 마이 화면을 식단멱살 마이 틀로: 캐릭터 카드, 주간 목표 카드, 아이콘 목록(지금 값 + 꺾쇠). 목표와 부위, 부상 모드, 루틴과 내 종목, 백업과 내보내기, 다른 앱 기록 가져오기, 노션 연결, 앱 정보는 왼쪽 위 뒤로 버튼이 있는 하위 화면이다. 캐릭터, 휴식 타이머, 무게 단위는 시트다.
+- 화면 글을 식단멱살처럼 해요체로 바꿨다(시험이 다체 문장 끝을 막는다). 개인정보 처리방침은 식단멱살처럼 합니다체(v1.3).
+- 웹판은 새로 배포되면 저절로 새로고침한다(`fresh.js`, 입력 중이면 아래 띠로 묻는다).
 
 ## 0.3.0 (2026-12-19)
 
@@ -57,7 +66,8 @@ Aside 샌드박스처럼 `C:\` 를 읽지 못하는 곳에서는 node 에 `--pre
 
 - 업로드 키: 저장소에는 암호화한 `keystore/upload.p12.enc` 만 둔다. 암호는 저장소 비밀값 `UPLOAD_KEY_PASS` 에만 있다. 처음 빌드가 키를 만들어 암호화해 올린다.
 - Play 는 앱 서명 키로 다시 서명한다. 그래서 릴리스의 APK 는 Play 에서 받은 앱 위에 덮어 설치되지 않는다. 기록은 폰에만 있으니 지우기 전에 마이 > 백업으로 파일을 먼저 받는다.
-- 앱은 계정이 없고 기록을 폰(IndexedDB)에만 둔다. 노션 개인 연결은 앱 정보를 5번 눌렀을 때만 보인다.
+- 앱은 계정이 없고 기록을 폰(IndexedDB)에만 둔다. 노션 개인 연결은 마이 > 앱 정보의 버전을 5번 눌렀을 때만 보인다.
+- 새 버전 안내: APK 설치본은 `/app/latest`(릴리스 `app-latest` 제목의 `(1.0.N)` 과 본문 「새 소식:」 줄)를 읽는다. AAB 에는 `channel.json` 의 play 표시가 들어가 안내를 끈다.
 
 ## API (모두 헤더 `x-app-key`, 틀리면 401)
 
