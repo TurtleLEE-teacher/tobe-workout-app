@@ -337,3 +337,11 @@ details.fold > summary h2 { margin: 0; }
 details.fold > summary::after { content: '열기'; font-size: 13px; color: var(--ink3); }
 details.fold[open] > summary { margin-bottom: 12px; }
 details.fold[open] > summary::after { content: '접기'; }
+
+/* 다음 무게 추천(기록 화면), 부상 표시 */
+.nexttg { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 12px; border-radius: var(--r3); background: var(--line2); }
+.nexttg.k-up { background: #e7f8ef; }
+.nexttg.k-reps, .nexttg.k-bw { background: #fff7d1; }
+.nexttg.k-deload { background: #ffeedf; }
+.xs.warn, .small.warn { color: #d0620a; }
+.inj-li { display: flex; align-items: center; gap: 8px; }
