@@ -85,7 +85,7 @@ test('parseHevy: 못 읽는 줄은 bad 로', () => {
   eq(r.exercises[0].sets.length, 1);
   eq(r.bad.map((b) => b.line), ['세트 2: 60 kg x', '세트 3: ???', '플랭크']);
   assert.ok(r.bad[0].idx >= 0);
-  assert.equal(r.bad[2].why, '세트가 없음');
+  assert.equal(r.bad[2].why, '세트가 없어요');
 });
 test('parseHevy: 날짜를 못 읽으면 bad', () => {
   const r = core.parseHevy('제목\n날짜 없음\n\n스쿼트\n세트 1: 60 kg x 5');
@@ -272,7 +272,7 @@ test('csvWorkouts: Strong 파일(쌍반점, W, 쉬는 시간 줄, 파운드), �
   eq(lb.workouts[0].exercises[0].sets.map((x) => x.kg), [61.2, 102.1]);
   const k = core.csvWorkouts('날짜,종목,무게,횟수\n2026-02-01,벤치 프레스 (바벨),"60",10\n2026-02-01,벤치 프레스 (바벨),60,8\n,빈 날짜,10,1\n');
   eq([k.app, k.sets, k.bad, k.workouts[0].exercises[0].sets.length], ['표', 2, 1, 2]);
-  eq(core.csvWorkouts('a,b\n1,2\n').error, '날짜와 종목 머리글을 찾지 못했다');
+  eq(core.csvWorkouts('a,b\n1,2\n').error, '날짜와 종목 머리글을 찾지 못했어요');
 });
 test('notionCsv: 노션 템플릿 CSV 로 내보내고 다시 읽으면 세트가 같다', () => {
   const ws = [
@@ -1073,6 +1073,54 @@ test('prTimeline, topLifts, e1rmSeries', () => {
   const tl = core.topLifts(ws, '2026-11-01', 3);
   assert.equal(tl.length, 1); assert.equal(tl[0].n, 3);
   eq(core.e1rmSeries(ws, tl[0].key, ['2026-11-24', '2026-11-30']), [null, 80]);
+});
+
+// ============ 17. 0.4.0: 앱 업데이트 안내, 화면 글 해요체 ============
+test('Worker: /app/latest 는 릴리스 번호와 새 소식을 돌려주고, /app/apk 는 APK 로 보낸다', async () => {
+  const w = await loadWorker();
+  const seen = [];
+  globalThis.fetch = async (u, o) => { seen.push({ u: String(u), ua: o && o.headers && o.headers['User-Agent'] }); return new Response(JSON.stringify({ name: '운동멱살 최신 빌드 13 (1.0.13)', body: '새 소식: 마이 화면을 식단멱살처럼\n\n커밋 abc1234.', published_at: '2026-12-19T12:00:00Z', assets: [{ name: 'workout-mugsal.aab', size: 1 }, { name: 'workout-mugsal.apk', size: 7233024 }] }), { status: 200 }); };
+  try {
+    const r = await call(w, {}, '/app/latest', { key: false });
+    assert.equal(r.status, 200);
+    eq(r.json, { ok: true, versionCode: 13, versionName: '1.0.13', size: 7233024, notes: '마이 화면을 식단멱살처럼', at: '2026-12-19T12:00:00Z' });
+    assert.equal(r.res.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.ok(/releases\/tags\/app-latest$/.test(seen[0].u) && seen[0].ua, '깃허브 API 와 User-Agent');
+    const a = await call(w, {}, '/app/apk', { key: false });
+    assert.equal(a.status, 302);
+    assert.ok(/releases\/download\/app-latest\/workout-mugsal\.apk$/.test(a.res.headers.get('Location')));
+    assert.equal((await call(w, {}, '/app/nothing', { key: false })).status, 404);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('안드로이드 빌드: AAB 에만 play 표시, 릴리스 본문 첫 줄은 새 소식', () => {
+  const y = fs.readFileSync(path.join(root, '.github', 'workflows', 'android.yml'), 'utf8');
+  const iA = y.indexOf('assembleRelease'), iP = y.indexOf('{"channel":"play"}'), iB = y.indexOf('bundleRelease');
+  assert.ok(iA > 0 && iP > iA && iB > iP, 'APK 다음에 play 표시, 그다음 AAB');
+  assert.ok(/새 소식: %s/.test(y) && /--notes-file notes\.txt/.test(y));
+  const prep = fs.readFileSync(path.join(root, 'tools', 'prep-app.js'), 'utf8');
+  assert.ok(prep.includes("channel: 'app'"));
+});
+test('화면 글은 해요체(식단멱살과 같은 말투): 다체 문장 끝이 없다', () => {
+  // 문자열만 골라 본다(주석은 개발 문서라 다체 그대로)
+  function literals(src) {
+    const out = []; let i = 0, last = '';
+    while (i < src.length) {
+      const c = src[i], d = src[i + 1];
+      if (c === '/' && d === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+      if (c === '/' && d === '*') { i = src.indexOf('*/', i + 2) + 2; continue; }
+      if (c === "'" || c === '"' || c === '`') { const q = c, s = ++i; while (i < src.length && src[i] !== q) { if (src[i] === '\\') i++; i++; } out.push(src.slice(s, i)); i++; last = q; continue; }
+      if (c === '/' && (/[(,=:[!&|?{};+\-*%<>~^]|^$/.test(last) || /\breturn\s*$/.test(src.slice(Math.max(0, i - 12), i)))) { i++; let k = false; while (i < src.length) { const h = src[i]; if (h === '\\') { i += 2; continue; } if (h === '[') k = true; else if (h === ']') k = false; else if ((h === '/' && !k) || h === '\n') break; i++; } i++; last = 'r'; continue; }
+      if (!/\s/.test(c)) last = /[\w$]/.test(c) ? 'w' : c;
+      i++;
+    }
+    return out;
+  }
+  const END = /(한다|된다|있다|없다|했다|였다|이다|않다|진다|린다|른다|는다|었다|았다|뒤다|왔다|났다|켰다|냈다|썼다|웠다|렸다|다르다|틀리다|아니다|센다|본다|둔다|보자)(?=$|[\s.,)!?<:(])/;
+  const bad = [];
+  for (const f of ['app.js', 'rec.js', 'cal.js', 'my.js', 'core.js', 'api.js', 'native.js', 'fresh.js']) {
+    for (const s of literals(fs.readFileSync(path.join(root, 'www', 'js', f), 'utf8'))) { const t = s.replace(/<[^>]*>/g, ' '); if (/[가-힣]/.test(t) && END.test(t)) bad.push(f + ': ' + t.slice(0, 40)); }
+  }
+  eq(bad, []);
 });
 
 // ============ 실행 ============
