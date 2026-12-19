@@ -1,5 +1,6 @@
 /* 운동멱살 Worker (Cloudflare Workers, ES module)
  * /api/*  : 노션 운동기록_DB 읽기 쓰기. 헤더 x-app-key 가 APP_KEY 와 같아야 한다.
+ * /app/latest, /app/apk : 앱 업데이트 안내(식단멱살과 같은 모양). 공개 저장소 릴리스 app-latest 를 읽는다. 앱 키 없이 열린다.
  * 그 밖의 길: 화면 파일(index.html, css, js). tools/build.js 가 dist/worker.js 에 화면 파일과 core.js 를 문자열로 넣는다.
  * 비밀값은 모두 env 로만 받는다: APP_KEY, NOTION_TOKEN, NOTION_MAP(JSON: DB ID 3개와 속성 이름표).
  * 코드 안에는 실제 DB ID 도 실제 속성 이름도 쓰지 않는다(공개 저장소). */
@@ -33,11 +34,11 @@ async function sameKey(a, b) {
 function getMap(env) {
   let m = env.NOTION_MAP;
   if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { m = null; } }
-  if (!m || !m.dbs || !m.props || !m.props.workouts || !m.props.goals || !m.props.daily) throw new HttpError(500, 'NOTION_MAP 설정이 없거나 모양이 틀리다');
+  if (!m || !m.dbs || !m.props || !m.props.workouts || !m.props.goals || !m.props.daily) throw new HttpError(500, 'NOTION_MAP 설정이 없거나 모양이 틀려요');
   return m;
 }
 async function notion(env, method, path, body) {
-  if (!env.NOTION_TOKEN) throw new HttpError(500, 'NOTION_TOKEN 설정이 없다');
+  if (!env.NOTION_TOKEN) throw new HttpError(500, 'NOTION_TOKEN 설정이 없어요');
   const retryMs = env.RETRY_MS !== undefined ? +env.RETRY_MS : 1000;
   const init = { method, headers: { Authorization: 'Bearer ' + env.NOTION_TOKEN, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' } };
   if (body !== undefined) init.body = JSON.stringify(body);
@@ -248,12 +249,12 @@ function diffRecord(row, rec) {
 
 // ---------- 저장 ----------
 function checkRecord(rec) {
-  if (!rec || typeof rec !== 'object') throw new HttpError(400, 'record 가 없다');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(rec.date || '')) throw new HttpError(400, 'record.date 모양이 틀리다');
-  if (rec.time && !/^\d{2}:\d{2}$/.test(rec.time)) throw new HttpError(400, 'record.time 모양이 틀리다');
-  if (!Array.isArray(rec.mains)) throw new HttpError(400, 'record.mains 가 없다');
+  if (!rec || typeof rec !== 'object') throw new HttpError(400, 'record 가 없어요');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rec.date || '')) throw new HttpError(400, 'record.date 모양이 틀려요');
+  if (rec.time && !/^\d{2}:\d{2}$/.test(rec.time)) throw new HttpError(400, 'record.time 모양이 틀려요');
+  if (!Array.isArray(rec.mains)) throw new HttpError(400, 'record.mains 가 없어요');
   if (rec.mains.length > 5) throw new HttpError(400, '메인은 5개까지');
-  if (typeof rec.detail !== 'string' || rec.detail.length > 150000) throw new HttpError(400, 'record.detail 이 없거나 너무 길다');
+  if (typeof rec.detail !== 'string' || rec.detail.length > 150000) throw new HttpError(400, 'record.detail 이 없거나 너무 길어요');
 }
 async function handleSave(env, map, body) {
   const mode = body && body.mode;
@@ -292,8 +293,8 @@ async function handleSave(env, map, body) {
 // ---------- 길 ----------
 async function handleApi(request, env, url) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-  if (!env.APP_KEY) return json({ ok: false, error: 'APP_KEY 설정이 없다' }, 500);
-  if (!(await sameKey(request.headers.get('x-app-key'), env.APP_KEY))) return json({ ok: false, error: '앱 키가 틀리다' }, 401);
+  if (!env.APP_KEY) return json({ ok: false, error: 'APP_KEY 설정이 없어요' }, 500);
+  if (!(await sameKey(request.headers.get('x-app-key'), env.APP_KEY))) return json({ ok: false, error: '앱 키가 틀려요' }, 401);
   const path = url.pathname;
   try {
     if (path === '/api/health' && request.method === 'GET') {
@@ -319,7 +320,7 @@ async function handleApi(request, env, url) {
     if (path === '/api/save' && request.method === 'POST') {
       const map = getMap(env);
       let body;
-      try { body = await request.json(); } catch (e) { throw new HttpError(400, '몸통이 JSON 이 아니다'); }
+      try { body = await request.json(); } catch (e) { throw new HttpError(400, '몸통이 JSON 이 아니에요'); }
       return json(await handleSave(env, map, body));
     }
     return json({ ok: false, error: '없는 길' }, 404);
@@ -327,6 +328,44 @@ async function handleApi(request, env, url) {
     const status = e instanceof HttpError ? e.status : 500;
     return json({ ok: false, error: e instanceof HttpError ? e.message : '서버 오류' }, status);
   }
+}
+
+// ---------- 앱 업데이트 안내 ----------
+// 안드로이드 빌드가 공개 저장소 릴리스 app-latest 에 APK 를 올린다(제목 「… (1.0.N)」, 본문 첫 줄 「새 소식: …」).
+// APK 로 설치한 앱은 /app/latest 의 versionCode 를 자기 빌드 번호와 비교해 홈에 「새 버전」 카드를 띄우고, 업데이트를 누르면 /app/apk 로 받는다.
+const REPO = 'TurtleLEE-teacher/tobe-workout-app';
+const RELEASE_API = 'https://api.github.com/repos/' + REPO + '/releases/tags/app-latest';
+const APK_URL = 'https://github.com/' + REPO + '/releases/download/app-latest/workout-mugsal.apk';
+let latestMemo = null;
+function parseRelease(r) {
+  const m = /\(1\.0\.(\d+)\)/.exec(String((r && r.name) || ''));
+  if (!m) return null;
+  const vc = +m[1];
+  const apk = (r.assets || []).find((a) => /\.apk$/.test(a.name || ''));
+  const first = String(r.body || '').split('\n')[0].trim();
+  const notes = /^새 소식:/.test(first) ? first.replace(/^새 소식:\s*/, '').slice(0, 200) : '';
+  return { ok: true, versionCode: vc, versionName: '1.0.' + vc, size: apk ? apk.size || 0 : 0, notes, at: r.published_at || '' };
+}
+async function appLatest() {
+  const now = Date.now();
+  if (latestMemo && now - latestMemo.at < 5 * 60e3) return latestMemo.body;
+  let res;
+  try { res = await fetch(RELEASE_API, { headers: { 'User-Agent': 'workout-mugsal', Accept: 'application/vnd.github+json' }, cf: { cacheTtl: 300, cacheEverything: true } }); }
+  catch (e) { throw new HttpError(502, '릴리스에 닿지 않았어요'); }
+  if (!res.ok) throw new HttpError(502, '릴리스를 읽지 못했어요 (' + res.status + ')');
+  const body = parseRelease(await res.json());
+  if (!body) throw new HttpError(502, '릴리스 버전을 읽지 못했어요');
+  latestMemo = { at: now, body };
+  return body;
+}
+async function handleApp(request, url) {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (url.pathname === '/app/apk') return new Response(null, { status: 302, headers: { Location: APK_URL, 'Cache-Control': 'no-store', ...CORS } });
+  if (url.pathname === '/app/latest') {
+    try { return json(await appLatest()); }
+    catch (e) { return json({ ok: false, error: e instanceof HttpError ? e.message : '서버 오류' }, e instanceof HttpError ? e.status : 500); }
+  }
+  return json({ ok: false, error: '없는 길' }, 404);
 }
 
 function serveStatic(url) {
@@ -347,6 +386,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) return handleApi(request, env || {}, url);
+    if (url.pathname.startsWith('/app/')) return handleApp(request, url);
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('허용하지 않는 방식', { status: 405 });
     return serveStatic(url);
   },
