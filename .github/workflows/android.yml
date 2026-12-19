@@ -95,11 +95,15 @@ jobs:
       - name: 화면 파일 넣기
         run: npx cap sync android
 
+      # 2026-12-19: APK 를 먼저 만든 뒤 AAB 에만 「play」 표시 파일을 넣는다(식단멱살과 같다).
+      # 앱은 이 파일이 있으면 홈의 「새 버전」 APK 업데이트 카드를 끄고 Play 에 맡긴다. APK 에는 prep-app.js 가 남긴 {"channel":"app"} 이 들어 간다.
       - name: APK, AAB 빌드
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease --no-daemon --build-cache --stacktrace
+          ./gradlew assembleRelease --no-daemon --build-cache --stacktrace
+          echo '{"channel":"play"}' > app/src/main/assets/public/channel.json
+          ./gradlew bundleRelease --no-daemon --build-cache --stacktrace
 
       - name: 서명
         env:
@@ -112,12 +116,16 @@ jobs:
           rm -f upload.p12 aligned.apk
           ls -la workout-mugsal.apk workout-mugsal.aab
 
+      # 릴리스 본문 첫 줄 「새 소식: …」 은 앱 업데이트 안내(/app/latest notes)에 그대로 보인다. 커밋 메시지 첫 줄을 쓴다.
       - name: 릴리스에 올리기
         env:
           GH_TOKEN: ${{ github.token }}
+          HEAD_MSG: ${{ github.event.head_commit.message }}
         run: |
+          NEWS=$(printf '%s' "$HEAD_MSG" | head -n 1 | cut -c1-200)
+          printf '새 소식: %s\n\n커밋 %s. AAB 는 Play Console 업로드용. APK 는 폰 설치용이며 Play 에서 받은 앱과 서명이 달라 덮어 설치가 안 된다.\n' "${NEWS:-앱을 고쳤어요}" "${GITHUB_SHA::7}" > notes.txt
           gh release delete app-latest -y --cleanup-tag || true
-          gh release create app-latest workout-mugsal.aab workout-mugsal.apk --prerelease --title "운동멱살 최신 빌드 ${{ github.run_number }} (1.0.${{ github.run_number }})" --notes "커밋 ${GITHUB_SHA::7}. AAB 는 Play Console 업로드용. APK 는 폰 확인용이며 Play 에서 받은 앱과 서명이 달라 덮어 설치가 안 된다."
+          gh release create app-latest workout-mugsal.aab workout-mugsal.apk --prerelease --title "운동멱살 최신 빌드 ${{ github.run_number }} (1.0.${{ github.run_number }})" --notes-file notes.txt
 
       - name: 키 파일 지우기
         if: always()
