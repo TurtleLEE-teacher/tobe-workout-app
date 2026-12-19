@@ -151,7 +151,7 @@
     }
     v = v.replace(/[\u00d7\u2715\u2716]/g, 'x');
     const mk = (o) => ({ set: { kg: null, reps: null, sec: null, km: null, type: type || 'n', ...o } });
-    if (!v) return { error: '값이 비어 있다' };
+    if (!v) return { error: '값이 비어 있어요' };
     let r;
     if ((r = RE_WR.exec(v))) {
       let kg = 0;
@@ -165,7 +165,7 @@
     }
     if ((r = RE_REPS.exec(v))) return mk({ reps: +r[1] });
     if ((r = parseDistTime(v))) return mk({ km: r.km, sec: r.sec });
-    return { error: '값을 못 읽음' };
+    return { error: '값을 못 읽었어요' };
   }
 
   const isQuote = (t) => /^["\u201c\u201d\u300c\u300e'\u2018][\s\S]*["\u201c\u201d\u300d\u300f'\u2019]$/.test(t) && t.length >= 2;
@@ -186,12 +186,12 @@
       probe++;
     }
     if (found) { out.date = found.date; out.time = found.time; }
-    else out.bad.push({ idx: -1, line: '(날짜 줄)', why: '날짜를 못 읽음' });
+    else out.bad.push({ idx: -1, line: '(날짜 줄)', why: '날짜를 못 읽었어요' });
     let cur = null;
     const closeCur = () => {
       if (!cur) return;
       if (cur.sets.length) out.exercises.push({ name: cur.name, note: cur.note, sets: cur.sets });
-      else if (!cur.badCount) out.bad.push({ idx: cur.idx, line: cur.name, why: '세트가 없음' });
+      else if (!cur.badCount) out.bad.push({ idx: cur.idx, line: cur.name, why: '세트가 없어요' });
       cur = null;
     };
     for (; li < lines.length; li++) {
@@ -537,14 +537,14 @@
       const flat = hist[0].kg <= hist[2].kg + 1e-9 && hist[1].kg <= hist[2].kg + 1e-9 && sum(hist[0]) <= sum(hist[2]) && sum(hist[1]) <= sum(hist[2]);
       if (flat) {
         const kg = lb ? fromLb(Math.max(step, Math.round((toLb(ww.kg) * 0.9) / step) * step)) : Math.max(step, Math.round((ww.kg * 0.9) / step) * step);
-        return { kind: 'deload', kg, reps: Math.min(hi, lo + 2), lo, hi, text: show(kg) + '로 내려 다시 쌓기', why: show(ww.kg) + '에서 3번 제자리다' };
+        return { kind: 'deload', kg, reps: Math.min(hi, lo + 2), lo, hi, text: show(kg) + '로 내려 다시 쌓기', why: show(ww.kg) + '에서 3번 제자리예요' };
       }
     }
     if (minR >= hi) {
       const kg = addStep(ww.kg, 1);
-      return { kind: 'up', kg, reps: lo, lo, hi, text: '다음 무게 ' + show(kg) + ', ' + lo + '회부터', why: show(ww.kg) + ' 모든 세트 ' + hi + '회 이상 채움' };
+      return { kind: 'up', kg, reps: lo, lo, hi, text: '다음 무게 ' + show(kg) + ', ' + lo + '회부터', why: show(ww.kg) + ' 모든 세트 ' + hi + '회 이상 채웠어요' };
     }
-    return { kind: 'reps', kg: ww.kg, reps: Math.min(hi, minR + 1), lo, hi, text: show(ww.kg) + ' 그대로, 세트마다 1회 더', why: '목표 ' + lo + '~' + hi + '회, 지난번 ' + reps.join(', ') + '회. 모두 ' + hi + '회가 되면 무게를 올린다' };
+    return { kind: 'reps', kg: ww.kg, reps: Math.min(hi, minR + 1), lo, hi, text: show(ww.kg) + ' 그대로, 세트마다 1회 더', why: '목표 ' + lo + '~' + hi + '회, 지난번 ' + reps.join(', ') + '회. 모두 ' + hi + '회가 되면 무게를 올려요' };
   }
 
   // ---------- 이름 맞추기 (헬스 코치 sameKind, nz) ----------
@@ -772,7 +772,7 @@
   function csvWorkouts(text, opts) {
     opts = opts || {};
     const rows = parseCsv(text);
-    if (rows.length < 2) return { error: '읽을 줄이 없다' };
+    if (rows.length < 2) return { error: '읽을 줄이 없어요' };
     const heads = rows[0].map(csvHead);
     if (heads.includes('세부 기록')) return csvDayRows(rows, heads);
     const col = {};
@@ -780,7 +780,7 @@
       const i = heads.findIndex((h, j) => names.includes(h) && !Object.values(col).includes(j));
       if (i >= 0) col[key] = i;
     }
-    if (col.date === undefined || col.exercise === undefined) return { error: '날짜와 종목 머리글을 찾지 못했다' };
+    if (col.date === undefined || col.exercise === undefined) return { error: '날짜와 종목 머리글을 찾지 못했어요' };
     const app = col.stype !== undefined && heads.includes('exercise title') ? 'Hevy' : col.sorder !== undefined && heads.includes('workout name') ? 'Strong' : heads.includes('category') ? 'FitNotes' : '표';
     const unitKnown = col.kg !== undefined || col.lb !== undefined || col.wunit !== undefined;
     const days = new Map();
@@ -856,7 +856,7 @@
     const idx = (names) => heads.findIndex((h) => names.includes(h));
     const iDate = idx(['날짜', 'work out date', 'workout date', 'date', '운동 날짜']), iDetail = heads.indexOf('세부 기록');
     const iMemo = idx(['메모']), iMin = idx(['유산소 분', '유산소 시간 분']), iKm = idx(['유산소 km', '유산소 거리 km']), iType = idx(['운동 유형', '운동유형']);
-    if (iDate < 0) return { error: '날짜 머리글을 찾지 못했다' };
+    if (iDate < 0) return { error: '날짜 머리글을 찾지 못했어요' };
     const cell = (r, i) => (i < 0 ? '' : String(r[i] == null ? '' : r[i]).trim());
     const num = (s) => { if (!s) return 0; const n = toNum(s); return isFinite(n) && n > 0 ? n : 0; };
     const days = new Map();
@@ -1236,7 +1236,7 @@
   }
 
   return {
-    VERSION: '0.3.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.4.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,

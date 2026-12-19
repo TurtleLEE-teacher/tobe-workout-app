@@ -160,13 +160,13 @@
   async function lnPrep(LN) {
     if (!lnReady) lnReady = (async () => {
       try { const p = await LN.checkPermissions(); if (p.display !== 'granted') await LN.requestPermissions(); } catch (e) { /* 권한 없음 */ }
-      try { await LN.createChannel({ id: 'rest', name: '휴식 타이머', description: '휴식이 끝나면 알린다', importance: 5, vibration: true }); } catch (e) { /* 채널 없음 */ }
+      try { await LN.createChannel({ id: 'rest', name: '휴식 타이머', description: '휴식이 끝나면 알려 줘요', importance: 5, vibration: true }); } catch (e) { /* 채널 없음 */ }
     })();
     return lnReady;
   }
   async function lnSchedule(end) {
     const LN = lnPlugin(); if (!LN) return;
-    try { await lnPrep(LN); await LN.cancel({ notifications: [{ id: LN_ID }] }); await LN.schedule({ notifications: [{ id: LN_ID, title: '휴식 끝', body: '다음 세트를 할 차례다', channelId: 'rest', schedule: { at: new Date(end), allowWhileIdle: true } }] }); } catch (e) { /* 알림 못 함: 화면 타이머만 */ }
+    try { await lnPrep(LN); await LN.cancel({ notifications: [{ id: LN_ID }] }); await LN.schedule({ notifications: [{ id: LN_ID, title: '휴식 끝', body: '다음 세트를 할 차례예요', channelId: 'rest', schedule: { at: new Date(end), allowWhileIdle: true } }] }); } catch (e) { /* 알림 못 함: 화면 타이머만 */ }
   }
   async function lnCancel() { const LN = lnPlugin(); if (!LN) return; try { await LN.cancel({ notifications: [{ id: LN_ID }] }); } catch (e) { /* 없음 */ } }
   function startTimer(sec) {
@@ -234,7 +234,7 @@
     const prev = prevOf(e), act = activeOf(ei);
     const heads = { w: [uName(e), '회'], b: ['+kg', '회'], t: ['초'], c: ['km', '분'] }[e.m] || ['kg', '회'];
     let h = '<div class="card exc"><div class="between"><div class="grow"><div class="nm">' + esc(e.name) + '</div><div class="xs muted">' + esc([e.p, M_LABEL[e.m]].filter(Boolean).join(', ')) + (prev ? ', 지난번 ' + esc(ui.mdLabel(prev.date)) : '') + '</div></div>' + (e.m === 'w' ? '<button class="link" data-act="runit" data-ei="' + ei + '" aria-label="무게 단위 바꾸기">' + (isLb(e) ? 'lb' : 'kg') + ' 단위</button>' : '') + '<button class="link" data-act="rxdel" data-ei="' + ei + '">빼기</button></div>';
-    if (e.p && injuredToday().includes(e.p)) h += '<div class="xs warn" style="margin-top:4px">' + esc(e.p) + ' 부상 기간이다. 아프면 빼고, 하면 가볍게</div>';
+    if (e.p && injuredToday().includes(e.p)) h += '<div class="xs warn" style="margin-top:4px">' + esc(e.p) + ' 부상 기간이에요. 아프면 빼고, 하면 가볍게 해요</div>';
     h += nextHtml(e, ei);
     h += '<table class="sets2"><thead><tr><th class="n">세트</th>' + (e.m !== 'c' ? '<th class="pv">지난번</th>' : '') + heads.map((x) => '<th>' + x + '</th>').join('') + '<th class="ck"></th></tr></thead><tbody>';
     e.sets.forEach((s, si) => { h += setRowHtml(e, ei, s, si, prev, act); });
@@ -256,7 +256,7 @@
       h += '<div class="card"><h2>지난 운동 그대로</h2><div class="recent">' + recent.map((w) => {
         const exs = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets));
         return '<button data-act="redo" data-date="' + esc(w.date) + '">' + esc(ui.mdLabel(w.date)) + ' ' + esc(ui.dowOf(w.date)) + '<br><span class="xs muted">' + esc(exs[0].name) + (exs.length > 1 ? ' 외 ' + (exs.length - 1) : '') + '</span></button>';
-      }).join('') + '</div><p class="xs muted" style="margin:12px 0 0">고르면 그날 종목과 세트 수를 그대로 가져온다. 지난번 무게와 횟수가 흐린 글씨로 깔린다.</p></div>';
+      }).join('') + '</div><p class="xs muted" style="margin:12px 0 0">고르면 그날 종목과 세트 수를 그대로 가져와요. 지난번 무게와 횟수가 흐린 글씨로 깔려요.</p></div>';
     }
     h += extrasCardHtml();
     if (R.futsal || R.km || R.min || R.steps) h += saveBarHtml();
@@ -269,7 +269,7 @@
     const open = R.more || R.futsal || R.km || R.min || R.steps;
     if (!open) return '<div style="text-align:center"><button class="link" data-act="rmore">' + (R.exs.length ? '풋살, 유산소 더하기' : '풋살, 유산소만 따로 적기') + '</button></div>';
     return '<div class="card"><h2>풋살, 유산소</h2>' +
-      '<label class="row" style="min-height:44px"><input type="checkbox" data-rin="futsal"' + (R.futsal ? ' checked' : '') + '><span>풋살을 했다</span></label>' +
+      '<label class="row" style="min-height:44px"><input type="checkbox" data-rin="futsal"' + (R.futsal ? ' checked' : '') + '><span>풋살을 했어요</span></label>' +
       '<div class="btnrow" style="gap:8px"><label class="field grow"><span>거리(km)</span><input class="inp sm" inputmode="decimal" data-rin="km" value="' + esc(R.km) + '"></label>' +
       '<label class="field grow"><span>시간(분)</span><input class="inp sm" inputmode="decimal" data-rin="min" value="' + esc(R.min) + '"></label>' +
       '<label class="field grow"><span>보행수</span><input class="inp sm" inputmode="numeric" data-rin="steps" value="' + esc(R.steps) + '"></label></div></div>';
@@ -317,7 +317,7 @@
   function pickListHtml() {
     const P = S.pick, list = pickList(), q = P.q.trim();
     let h = '';
-    if (!list.length) h += '<div class="empty">' + (P.tab === '최근' && !q ? '최근 8주 기록이 없다. 부위 탭에서 고른다.' : P.tab === '내 종목' && !q ? '내 종목이 없다. 위에서 이름을 찾고 만든다.' : '찾는 종목이 없다.') + '</div>';
+    if (!list.length) h += '<div class="empty">' + (P.tab === '최근' && !q ? '최근 8주 기록이 없어요. 부위 탭에서 골라 주세요.' : P.tab === '내 종목' && !q ? '내 종목이 없어요. 위에서 이름을 찾아 만들어 주세요.' : '찾는 종목이 없어요.') + '</div>';
     for (const e of list.slice(0, 80)) {
       const on = P.sel.includes(e.n);
       const last = lastOf(e.n, '9999-12-31', true);
@@ -335,15 +335,15 @@
     let h = '<div class="panel pk"><div class="top"><h1>종목 고르기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div>';
     h += '<div class="pk-head"><input class="inp" id="pkq" data-pk="q" placeholder="종목 찾기 (예: 벤치, 랫풀다운, squat)" value="' + esc(P.q) + '" autocomplete="off"><div class="pk-tabs">' + PICK_TABS().map((t) => '<button class="ptab' + (P.tab === t && !P.q.trim() ? ' on' : '') + '" data-act="pktab" data-v="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div></div>';
     h += '<div id="pkList" class="pk-list">' + pickListHtml() + '</div>';
-    h += '<div class="pk-foot"><button class="btn" data-act="pkadd"' + (P.sel.length ? '' : ' disabled') + '>' + (P.sel.length ? P.sel.length + '개 더하기' : '종목을 고른다') + '</button></div></div>';
+    h += '<div class="pk-foot"><button class="btn" data-act="pkadd"' + (P.sel.length ? '' : ' disabled') + '>' + (P.sel.length ? P.sel.length + '개 더하기' : '종목을 골라 주세요') + '</button></div></div>';
     return h;
   }
-  function renderPickList() { const el = $('#pkList'); if (el) el.innerHTML = pickListHtml(); const f = $('.pk-foot .btn'); if (f) { f.disabled = !S.pick.sel.length; f.textContent = S.pick.sel.length ? S.pick.sel.length + '개 더하기' : '종목을 고른다'; } }
+  function renderPickList() { const el = $('#pkList'); if (el) el.innerHTML = pickListHtml(); const f = $('.pk-foot .btn'); if (f) { f.disabled = !S.pick.sel.length; f.textContent = S.pick.sel.length ? S.pick.sel.length + '개 더하기' : '종목을 골라 주세요'; } }
 
   // ---------- 확인 시트 ----------
   function pendSheetHtml() {
     const n = (S.sheetData && S.sheetData.pend) || 0;
-    return '<div class="panel"><div class="top"><h1>체크 안 한 세트</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">값을 넣고 체크하지 않은 세트가 ' + n + '개 있다. 체크한 세트만 기록에 들어간다.</p><div class="stack"><button class="btn" data-act="rdoneall">모두 완료로 저장</button><button class="btn gray" data-act="rsavechecked">체크한 것만 저장</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+    return '<div class="panel"><div class="top"><h1>체크 안 한 세트</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">값을 넣고 체크하지 않은 세트가 ' + n + '개 있어요. 체크한 세트만 기록에 들어가요.</p><div class="stack"><button class="btn" data-act="rdoneall">모두 완료로 저장</button><button class="btn gray" data-act="rsavechecked">체크한 것만 저장</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
   }
   function routineSaveHtml() {
     const parts = [...new Set(S.rec.exs.map((e) => e.p).filter((p) => p && p !== '유산소'))].slice(0, 3);
@@ -351,7 +351,7 @@
     return '<div class="panel"><div class="top"><h1>루틴으로 저장</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><label class="field" style="margin-top:0"><span>루틴 이름</span><input class="inp" id="rtname" value="' + esc(dflt) + '" maxlength="20"></label><div class="small muted">' + esc(S.rec.exs.map((e) => e.name + ' ' + e.sets.length + '세트').join(', ')) + '</div><button class="btn" style="margin-top:12px" data-act="rtsave">저장</button></div></div>';
   }
   function discardHtml() {
-    return '<div class="panel"><div class="top"><h1>' + (S.rec.mode === 'edit' ? '고치기 그만' : '기록 버리기') + '</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">' + (S.rec.mode === 'edit' ? '고친 내용은 버리고 저장된 기록은 그대로 둔다.' : '지금 적은 세트를 모두 지운다.') + '</p><div class="stack"><button class="btn danger" data-act="rdiscardok">버린다</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+    return '<div class="panel"><div class="top"><h1>' + (S.rec.mode === 'edit' ? '고치기 그만' : '기록 버리기') + '</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">' + (S.rec.mode === 'edit' ? '고친 내용은 버리고 저장된 기록은 그대로 둬요.' : '지금 적은 세트를 모두 지워요.') + '</p><div class="stack"><button class="btn danger" data-act="rdiscardok">버리기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
   }
 
   // ---------- 저장 ----------
@@ -369,7 +369,7 @@
     if (!force) { const n = pendingCount(); if (n) { ui.openSheet('recpend', { pend: n }); return; } }
     const exs = R.exs.map((e) => ({ name: e.name, note: '', sets: e.sets.filter((s) => s.done).map((s) => toSave(e, s)).filter(Boolean) })).filter((e) => e.sets.length);
     const cardio = ui.extrasCardio(R);
-    if (!exs.length && !cardio && !R.futsal) { ui.closeSheet(); ui.toast('완료한 세트가 없다. 세트 오른쪽 체크를 누른다'); return; }
+    if (!exs.length && !cardio && !R.futsal) { ui.closeSheet(); ui.toast('완료한 세트가 없어요. 세트 오른쪽 체크를 눌러 주세요'); return; }
     // 이름이 처음 보는 종목이면 부위를 기억해 둔다(사전에 없는 내 종목, 기록에만 있던 이름)
     for (const e of R.exs) if (e.p && e.p !== '유산소' && !ex().find(e.name) && core.partOf(e.name, ui.partDict()) !== e.p) { S.parts[e.name] = e.p; await store.setDict('parts', e.name, e.p); }
     const today = core.todayKST();
@@ -399,7 +399,7 @@
     saveDraft();
   }
   function startNew(date) {
-    if (S.rec.exs.length && S.rec.date !== date) { ui.toast('하던 기록이 있다. 먼저 저장하거나 버린다'); return false; }
+    if (S.rec.exs.length && S.rec.date !== date) { ui.toast('하던 기록이 있어요. 먼저 저장하거나 버려 주세요'); return false; }
     S.rec.date = date; S.rec.mode = 'new';
     saveDraft();
     return true;
@@ -417,7 +417,7 @@
       if (!S.myEx.some((x) => x.n === name)) { S.myEx.push({ n: name, p: P.newPart, q: '', m: P.newM, k: '' }); await store.setSetting('myEx', S.myEx); }
       if (P.newPart !== '유산소') { S.parts[name] = P.newPart; await store.setDict('parts', name, P.newPart); ui.touch(); }
       if (!P.sel.includes(name)) P.sel.push(name);
-      P.q = ''; P.tab = '내 종목'; ui.renderSheet(); ui.toast('내 종목에 넣었다'); return true;
+      P.q = ''; P.tab = '내 종목'; ui.renderSheet(); ui.toast('내 종목에 넣었어요'); return true;
     }
     if (a === 'pkadd') { for (const n of S.pick.sel) addEx(n); S.pick.sel = []; S.sheet = null; saveDraft(); rerender(); return true; }
     if (a === 'rxdel') { R.exs.splice(ei, 1); R.act = {}; saveDraft(); rerender(); return true; }
@@ -433,7 +433,7 @@
       const e = R.exs[ei], s = e.sets[si];
       if (s.done) { s.done = false; saveDraft(); rerender(); return true; }
       fillFromPrev(e, si, prevOf(e));
-      if (!setReady(e, s)) { ui.toast(e.m === 't' ? '시간(초)을 넣는다' : e.m === 'c' ? '거리나 시간을 넣는다' : '횟수를 넣는다'); rerender(); return true; }
+      if (!setReady(e, s)) { ui.toast(e.m === 't' ? '시간(초)을 넣어 주세요' : e.m === 'c' ? '거리나 시간을 넣어 주세요' : '횟수를 넣어 주세요'); rerender(); return true; }
       s.done = true;
       const nx = e.sets.findIndex((x, i) => i > si && !x.done);
       if (nx >= 0) R.act[ei] = nx; else delete R.act[ei];
@@ -456,7 +456,7 @@
       e.u = to;
       S.units = { ...(S.units || {}), [core.exKey(e.name)]: to };
       await store.setSetting('units', S.units); ui.touch();
-      saveDraft(); rerender(); ui.toast(e.name + ': 이제 ' + to + ' 로 보인다'); return true;
+      saveDraft(); rerender(); ui.toast(e.name + ': 이제 ' + to + ' 로 보여요'); return true;
     }
     if (a === 'rnext') {
       const e = R.exs[ei], nt = core.nextTarget(e.name, sessionsOf(e.name), e.u);
@@ -467,7 +467,7 @@
         if (nt.kg > 0) s.kg = String(disp(e, nt.kg));
         s.reps = String(nt.reps); n++;
       }
-      saveDraft(); rerender(); ui.toast(n ? '남은 ' + n + '세트에 목표를 넣었다' : '채울 세트가 없다'); return true;
+      saveDraft(); rerender(); ui.toast(n ? '남은 ' + n + '세트에 목표를 넣었어요' : '채울 세트가 없어요'); return true;
     }
     if (a === 'rmore') { R.more = true; rerender(); return true; }
     if (a === 'rfinish') { await finish(false); return true; }
@@ -477,13 +477,13 @@
     }
     if (a === 'rsavechecked') { await finish(true); return true; }
     if (a === 'rdiscard') { ui.openSheet('recdiscard'); return true; }
-    if (a === 'rdiscardok') { stopTimer(); S.rec = blank(); await store.setSetting('recDraft', null); S.sheet = null; rerender(); ui.toast('버렸다'); return true; }
+    if (a === 'rdiscardok') { stopTimer(); S.rec = blank(); await store.setSetting('recDraft', null); S.sheet = null; rerender(); ui.toast('버렸어요'); return true; }
     if (a === 'rtsaveopen') { ui.openSheet('rtsave'); return true; }
     if (a === 'rtsave') {
       const name = ($('#rtname').value || '').trim() || '나의 루틴';
       S.routines.push({ id: Date.now().toString(36), name, exs: R.exs.map((e) => ({ name: e.name, n: e.sets.length })) });
       await store.setSetting('routines', S.routines);
-      ui.closeSheet(); ui.toast('루틴 「' + name + '」을 저장했다'); rerender(); return true;
+      ui.closeSheet(); ui.toast('루틴 「' + name + '」을 저장했어요'); rerender(); return true;
     }
     if (a === 'rtstart') {
       const r = S.routines.find((x) => x.id === ds.id);

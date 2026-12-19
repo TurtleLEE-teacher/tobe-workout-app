@@ -22,8 +22,8 @@
   }
   async function call(method, path, body) {
     const c = await config();
-    if (!c.key) throw fail('앱 키를 설정에 넣어야 한다', 'nokey');
-    if (!c.base && root.location && root.location.protocol === 'file:') throw fail('서버 주소를 설정에 넣어야 한다', 'nobase');
+    if (!c.key) throw fail('앱 키를 설정에 넣어 주세요', 'nokey');
+    if (!c.base && root.location && root.location.protocol === 'file:') throw fail('서버 주소를 설정에 넣어 주세요', 'nobase');
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
     let res;
@@ -34,16 +34,17 @@
         body: body ? JSON.stringify(body) : undefined,
         signal: ctl ? ctl.signal : undefined,
       });
-    } catch (e) { throw fail('서버에 닿지 않았다', 'net'); }
+    } catch (e) { throw fail('서버에 닿지 않았어요', 'net'); }
     finally { if (timer) clearTimeout(timer); }
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
-    if (res.status === 401) throw fail('앱 키가 틀리다', 'auth', 401);
+    if (res.status === 401) throw fail('앱 키가 틀려요', 'auth', 401);
     if (!res.ok || !data || data.ok === false) throw fail((data && data.error) || ('서버 오류 ' + res.status), 'api', res.status);
     return data;
   }
 
   WM.api = {
+    APP_BASE,
     configured,
     health: () => call('GET', '/api/health'),
     goals: async () => (await call('GET', '/api/goals')).goals || [],

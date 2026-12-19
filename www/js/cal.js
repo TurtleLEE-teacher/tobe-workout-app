@@ -34,8 +34,8 @@
       h += '</div><div class="btnrow" style="margin-top:12px"><button class="btn sub sm" data-act="caledit" data-date="' + d + '">고치기</button><button class="btn gray sm" data-act="caladd" data-date="' + d + '">운동 더하기</button></div>';
       if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="caldel" data-date="' + d + '">이 날 기록 지우기</button></div>';
     } else if (d <= today) {
-      h += '<p class="small muted">기록이 없다.</p><button class="btn sub sm" data-act="caladd" data-date="' + d + '">이 날 기록하기</button>';
-    } else h += '<p class="small muted" style="margin-bottom:0">아직 오지 않은 날이다.</p>';
+      h += '<p class="small muted">기록이 없어요.</p><button class="btn sub sm" data-act="caladd" data-date="' + d + '">이 날 기록하기</button>';
+    } else h += '<p class="small muted" style="margin-bottom:0">아직 오지 않은 날이에요.</p>';
     return h + '</div>';
   }
   function html() {
@@ -65,14 +65,14 @@
       h += '</div>';
     }
     const st = monthStats(ym);
-    h += '</div><div class="legend" style="margin-top:12px"><span><i class="dot lift"></i>근력</span><span><i class="dot cardio"></i>유산소, 풋살</span><span class="muted">점수를 누르면 계산을 본다</span></div>';
+    h += '</div><div class="legend" style="margin-top:12px"><span><i class="dot lift"></i>근력</span><span><i class="dot cardio"></i>유산소, 풋살</span><span class="muted">점수를 누르면 계산을 볼 수 있어요</span></div>';
     h += '<div class="small" style="margin-top:12px">이 달 운동 <b class="num">' + st.days + '일</b>' + (st.lift !== st.days ? ' (근력 ' + st.lift + '일)' : '') + ', 근력 <b class="num">' + st.sets + '세트</b></div></div>';
     h += dayCardHtml(S.cal.sel);
     return h;
   }
   function delSheetHtml() {
     const d = S.sheetData && S.sheetData.date;
-    return '<div class="panel"><div class="top"><h1>기록 지우기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">' + esc(ui.mdLabel(d)) + ' 기록을 폰에서 지운다. 되돌릴 수 없다.</p><div class="stack"><button class="btn danger" data-act="caldelok" data-date="' + esc(d) + '">지운다</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+    return '<div class="panel"><div class="top"><h1>기록 지우기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">' + esc(ui.mdLabel(d)) + ' 기록을 폰에서 지워요. 되돌릴 수 없어요.</p><div class="stack"><button class="btn danger" data-act="caldelok" data-date="' + esc(d) + '">지우기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
   }
   async function act(a, el, ds) {
     const R = WM.mods.rec;
@@ -80,12 +80,12 @@
     if (a === 'caltoday') { S.cal.month = core.todayKST().slice(0, 7); S.cal.sel = core.todayKST(); ui.render(); return true; }
     if (a === 'calsel') { S.cal.sel = ds.date; if (ds.date.slice(0, 7) !== S.cal.month) S.cal.month = ds.date.slice(0, 7); ui.render(); return true; }
     if (a === 'caledit') {
-      if (S.rec.exs.length && !(S.rec.mode === 'edit' && S.rec.date === ds.date)) { ui.toast('하던 기록이 있다. 먼저 저장하거나 버린다'); ui.goTab('rec'); return true; }
+      if (S.rec.exs.length && !(S.rec.mode === 'edit' && S.rec.date === ds.date)) { ui.toast('하던 기록이 있어요. 먼저 저장하거나 버려 주세요'); ui.goTab('rec'); return true; }
       R.loadEdit(ds.date); S.mode = 'session'; ui.goTab('rec'); return true;
     }
     if (a === 'caladd') { if (R.startNew(ds.date)) { S.mode = 'session'; } ui.goTab('rec'); return true; }
     if (a === 'caldel') { ui.openSheet('caldel', { date: ds.date }); return true; }
-    if (a === 'caldelok') { await ui.deleteWorkout(ds.date); ui.closeSheet(); ui.render(); ui.toast('지웠다'); return true; }
+    if (a === 'caldelok') { await ui.deleteWorkout(ds.date); ui.closeSheet(); ui.render(); ui.toast('지웠어요'); return true; }
     return false;
   }
   WM.mods.cal = { html, act, sheets: { caldel: delSheetHtml } };

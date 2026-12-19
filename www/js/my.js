@@ -1,9 +1,12 @@
-/* 운동멱살 my.js: 마이 탭. 캐릭터(성별, 옷), 주간 목표(목표 부위, 목표 세트, 목표 일수), 휴식 타이머,
- * 루틴 관리, 내 종목, 백업 파일 내보내기와 불러오기, 개인 연결(노션, 접어 둠), 앱 정보. */
+/* 운동멱살 my.js: 마이 탭. 식단멱살 마이와 같은 틀이다(2026-12-19 0.4.0).
+ * 맨 위 캐릭터 카드와 주간 목표 카드, 그 아래 목록(아이콘 타일 + 이름 + 지금 값 + 꺾쇠). 목록을 누르면 하위 화면이나 시트가 열린다.
+ * 하위 화면(화면 전체, 왼쪽 위 뒤로): 목표와 부위, 부상 모드, 루틴과 내 종목, 백업과 내보내기, 다른 앱 기록 가져오기, 노션 연결, 앱 정보.
+ * 시트(아래에서 올라옴): 캐릭터, 휴식 타이머, 무게 단위, 모든 기록 지우기, 다른 앱 기록 확인.
+ * 화면 글은 식단멱살처럼 해요체로 쓴다. */
 (function (root) {
   'use strict';
   const WM = root.WM, ui = WM.ui, core = WM.core, store = WM.store;
-  const S = ui.S, esc = ui.esc;
+  const S = ui.S, esc = ui.esc, ICON = ui.ICON;
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
   const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries'];
@@ -11,76 +14,158 @@
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
   const NOTION_TPL_URL = 'https://minsssul.notion.site/a22e6a3263da4504b768d5a08cf7daa2';
   const PRIVACY_URL = /workers\.dev$/.test(location.hostname) ? '/privacy' : 'https://workout-mugsal.ahfifa88.workers.dev/privacy';
+  const SETS_NAME = { 6: '초보', 10: '보통', 14: '상급' };
+  const REST_NAME = (s) => (s >= 120 ? s / 60 + '분' : s + '초');
+  // 아이콘 타일 색(식단멱살 마이와 같은 묶음)
+  const TILE = {
+    pri: ['var(--pri-l)', 'var(--pri-d)'], orange: ['#fff5e0', '#c47f00'], purple: ['#f0ecff', '#6b47ff'], blue: ['#e8f1ff', '#2563eb'],
+    green: ['#eafaf1', '#10b26c'], pink: ['#fff0f5', '#e0457b'], gray: ['#f2f4f6', '#4e5968'], ink: ['var(--line2)', 'var(--ink)'],
+  };
+  const PAGE_NAMES = ['mygoal', 'myinj', 'myrt', 'mydata', 'myimport', 'mynotion', 'myabout'];
+  for (const p of PAGE_NAMES) ui.PAGES.add(p);
 
+  const lic = (ic, t) => '<span class="lic" style="background:' + TILE[t][0] + ';color:' + TILE[t][1] + '">' + ICON[ic] + '</span>';
+  // 목록 한 줄: 누르면 act(data-v) 를 부른다. sub 는 이름 아래 작은 글, val 은 오른쪽 지금 값
+  function li(act, v, ic, t, label, val, sub, valOn) {
+    return '<button class="li" data-act="' + act + '" data-v="' + (v || '') + '">' + lic(ic, t) + '<span class="grow">' + label + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</span><span class="lv' + (valOn ? ' on' : '') + '">' + (val ? esc(val) : '') + ICON.right + '</span></button>';
+  }
   function seg(key, opts) {
     return '<div class="seg2">' + opts.map(([v, l]) => '<button class="' + (String(S.prof[key]) === String(v) ? 'on' : '') + '" data-act="myset" data-k="' + key + '" data-v="' + esc(v) + '">' + esc(l) + '</button>').join('') + '</div>';
   }
+  const sheetTop = (title) => '<div class="top"><h1>' + esc(title) + '</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ICON.close + '</button></div>';
+  const activeInjuries = () => { const t = core.todayKST(); return (S.injuries || []).filter((x) => (!x.from || x.from <= t) && (!x.to || x.to >= t)); };
+
+  // ---------- 마이 첫 화면 ----------
   function html() {
     const P = S.prof, H = ui.history(), lv = H[H.length - 1].level;
+    const look = (P.sex === 'f' ? '여자' : '남자') + ', ' + (P.costume === 'w' ? '트레이닝복' : '기본 티');
     let h = '<div class="top"><h1>마이</h1></div>';
-    // 캐릭터
-    h += '<div class="card"><h2>내 캐릭터</h2><div class="my-char"><img src="' + ui.charSrc(lv) + '" alt="" width="88" height="128"><div class="grow">';
-    h += '<div class="field" style="margin-top:0"><span>성별</span>' + seg('sex', [['m', '남자'], ['f', '여자']]) + '</div>';
-    h += '<div class="field" style="margin-bottom:0"><span>옷</span>' + seg('costume', [['t', '기본 티'], ['w', '트레이닝복']]) + '</div></div></div>';
-    if (!ui.CHAR_READY[P.sex + P.costume]) h += '<p class="xs muted" style="margin:12px 0 0">이 캐릭터 그림은 준비 중이다. 나올 때까지 기본 캐릭터로 보인다.</p>';
-    h += '</div>';
-    // 목표
-    h += '<div class="card"><h2>주간 목표</h2>';
-    h += '<div class="field" style="margin-top:0"><span>목표 부위 (부위 볼륨 60점을 똑같이 나눈다)</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (P.parts.includes(p) ? ' on' : '') + '" data-act="mypart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
-    h += '<div class="field"><span>부위마다 주 목표 세트</span>' + seg('sets', [[6, '초보 6'], [10, '보통 10'], [14, '상급 14']]) + '</div>';
-    h += '<div class="field"><span>주 목표 운동 일수</span>' + seg('days', [[2, '2일'], [3, '3일'], [4, '4일'], [5, '5일']]) + '</div>';
-    h += '<div class="field" style="margin-bottom:0"><span>휴식 타이머</span>' + seg('rest', [[60, '60초'], [90, '90초'], [120, '2분'], [180, '3분']]) + '</div>';
-    h += '<div class="field" style="margin-bottom:0"><span>무게 단위</span>' + seg('lb', [['auto', '자동 (파운드 머신은 lb)'], ['kg', '항상 kg']]) + '</div>';
-    h += '<p class="xs muted" style="margin:12px 0 0">목표를 바꾸면 지난 주 점수도 새 목표로 다시 계산한다. 무게 단위는 기록 화면 종목 카드에서 종목마다 바꿀 수도 있다.</p></div>';
-    h += injuryHtml();
-    // 루틴, 내 종목
-    h += '<div class="card"><h2>루틴</h2>';
-    h += S.routines.length ? S.routines.map((r) => '<div class="li"><div class="grow"><b>' + esc(r.name) + '</b><div class="xs muted">' + esc(r.exs.map((e) => e.name + ' ' + e.n + '세트').join(', ')) + '</div></div><button class="link" data-act="myrtdel" data-id="' + esc(r.id) + '">빼기</button></div>').join('') : '<p class="small muted" style="margin:0">기록 화면에서 「루틴으로 저장」을 누르면 여기에 생긴다.</p>';
-    h += '</div>';
-    if (S.myEx.length) h += '<div class="card"><h2>내 종목</h2>' + S.myEx.map((e, i) => '<div class="li"><div class="grow"><b>' + esc(e.n) + '</b><div class="xs muted">' + esc(e.p) + '</div></div><button class="link" data-act="myexdel" data-i="' + i + '">빼기</button></div>').join('') + '</div>';
-    // 데이터
-    h += '<div class="card"><h2>데이터</h2><div class="stack"><button class="btn sub sm" data-act="mybackup">백업 파일 내보내기</button>';
-    h += '<label class="btn gray sm" role="button">백업 파일 불러오기<input type="file" accept="application/json,.json" data-my="file" hidden></label>';
-    h += '<label class="btn gray sm" role="button">다른 앱 기록 파일 가져오기 (CSV)' + CSV_INPUT + '</label>';
-    h += '<button class="btn gray sm" data-act="mypaste">다른 앱 기록 붙여넣기</button>';
-    h += '<button class="btn gray sm" data-act="mynotioncsv">노션용 CSV 내보내기</button></div>';
-    h += '<p class="xs muted" style="margin:12px 0 0">Hevy, Strong, FitNotes 에서 내보낸 CSV 파일을 고르면 지난 기록이 한 번에 들어온다. 노션 템플릿에서 내보낸 CSV 와 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽는다. 노션용 CSV 는 노션 템플릿의 「운동 기록」 표에 「CSV 병합」으로 넣는다.</p>';
-    h += '<p class="xs" style="margin:8px 0 0"><a class="link" style="padding:0" href="' + NOTION_TPL_URL + '" target="_blank" rel="noopener" data-act="mynotiontpl">노션 템플릿 받기 (복제해서 내 노션에 두기)</a></p>';
-    h += '<p class="xs muted" style="margin:12px 0 0">기록은 이 폰에만 있다. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 둔다.' + (S.lastBackup ? ' 마지막 백업: ' + esc(ui.mdLabel(S.lastBackup)) : '') + '</p>';
-    if (S.notionCsvSince) h += '<p class="xs muted" style="margin:8px 0 0">노션용 CSV: ' + esc(ui.mdLabel(S.notionCsvSince)) + '까지 내보냈다. 다음에는 그 뒤 기록만 나간다. <button class="link" style="padding:0" data-act="mynotioncsvall">전체 다시 내보내기</button></p>';
-    h += '<div style="text-align:center;margin-top:8px"><button class="link" data-act="mywipe">모든 기록 지우기</button></div></div>';
-    // 개인 연결(노션): 개발자 본인용이라 연결돼 있거나, 앱 정보를 5번 눌렀을 때만 보인다
-    if (S.configured || S.devOpen) {
-    h += '<details class="card adv"><summary><b>개인 연결 (노션)</b><span class="xs muted">' + (S.configured ? '연결됨' : '쓰지 않음') + '</span></summary>';
-    h += '<form id="cfgForm" autocomplete="on" style="margin-top:12px"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>';
-    h += '<label class="field" style="margin-top:0"><span>앱 키' + (S.configured ? ' (저장돼 있다. 바꿀 때만 입력)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>';
-    h += '<label class="field"><span>서버 주소 (보통 비워 둔다)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
-    h += '<button class="btn" type="submit">저장</button></form>';
-    h += '<div class="stack" style="margin-top:12px"><button class="btn sub sm" data-act="health">서버와 노션 확인</button><div class="small" id="healthOut">' + esc(S.healthMsg) + '</div>';
-    h += '<button class="btn sub sm" data-act="import">노션에서 지난 기록 가져오기</button><div class="small" id="importOut">' + esc(S.importMsg) + '</div></div></details>';
-    }
-    // 앱 정보
-    const ver = (doc.querySelector('meta[name=app-build]') || {}).content || '';
-    h += '<div class="card soft"><div class="small muted" data-act="myver">운동멱살 ' + esc(core.VERSION) + ' (' + esc(ver) + ')<br>폰에 저장된 운동 ' + S.workouts.length + '일' + (S.configured ? ', 못 보낸 기록 ' + S.outbox.length + '건' : '') + '</div><div class="small" style="margin-top:8px"><a class="link" href="' + PRIVACY_URL + '" target="_blank" rel="noopener" data-act="myprivacy">개인정보 처리방침</a></div></div>';
+    // 캐릭터 카드(식단멱살 프로필 카드 자리)
+    h += '<div class="card"><button class="between prof" data-act="myopen" data-v="mychar"><span class="row"><img class="prof-img" src="' + ui.charSrc(lv) + '" alt="" width="56" height="81"><span><b class="prof-n">' + esc(ui.LEVELS[lv - 1]) + '</b><span class="small muted">' + esc(look) + '</span></span></span>' + ICON.right + '</button></div>';
+    // 주간 목표 카드(식단멱살 목표 칼로리 카드 자리)
+    h += '<div class="card"><button class="between goalc" data-act="myopen" data-v="mygoal"><span><span class="xs muted">주간 목표</span><b class="goal-big num">부위마다 ' + P.sets + '세트</b><span class="small muted">' + esc(P.parts.join(', ')) + ', 주 ' + P.days + '일</span></span>' + ICON.right + '</button></div>';
+    // 운동 설정
+    const inj = activeInjuries();
+    h += '<div class="list">' +
+      li('myopen', 'mygoal', 'target', 'pri', '목표와 부위', (SETS_NAME[P.sets] || '') + ' ' + P.sets + '세트') +
+      li('myopen', 'myinj', 'aid', 'pink', '부상 모드', inj.length ? inj.map((x) => x.part).join(', ') + ' 쉬는 중' : '꺼짐', '', inj.length > 0) +
+      li('myopen', 'myrest', 'clock', 'orange', '휴식 타이머', REST_NAME(P.rest)) +
+      li('myopen', 'myunit', 'scale', 'green', '무게 단위', P.lb === 'kg' ? '항상 kg' : '자동') +
+      li('myopen', 'myrt', 'list', 'purple', '루틴과 내 종목', S.routines.length + S.myEx.length ? '루틴 ' + S.routines.length + '개' : '') + '</div>';
+    // 기록
+    h += '<div class="list">' +
+      li('myopen', 'mydata', 'download', 'blue', '백업과 내보내기', S.lastBackup ? ui.mdLabel(S.lastBackup) + ' 백업' : '아직 안 함') +
+      li('myopen', 'myimport', 'upload', 'green', '다른 앱 기록 가져오기', '') +
+      (S.configured || S.devOpen ? li('myopen', 'mynotion', 'notion', 'ink', '노션 연결', S.configured ? '연결됨' : '쓰지 않음') : '') + '</div>';
+    // 앱
+    h += '<div class="list">' +
+      li('myopen', 'mychar', 'my', 'pri', '캐릭터', look) +
+      '<a class="li" href="' + PRIVACY_URL + '" target="_blank" rel="noopener" data-act="myprivacy">' + lic('shield', 'gray') + '<span class="grow">개인정보 처리방침</span><span class="lv">' + ICON.right + '</span></a>' +
+      li('myopen', 'myabout', 'info', 'gray', '앱 정보', S.update ? '새 버전' : core.VERSION, '', !!S.update) + '</div>';
     return h;
   }
 
+  // ---------- 하위 화면 ----------
+  function goalPage() {
+    const P = S.prof;
+    let h = ui.pageHead('목표와 부위') + '<div class="card">';
+    h += '<div class="field" style="margin-top:0"><span>목표 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (P.parts.includes(p) ? ' on' : '') + '" data-act="mypart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
+    h += '<div class="field"><span>부위마다 주 목표 세트</span>' + seg('sets', [[6, '초보 6'], [10, '보통 10'], [14, '상급 14']]) + '</div>';
+    h += '<div class="field" style="margin-bottom:0"><span>주 목표 운동 일수</span>' + seg('days', [[2, '2일'], [3, '3일'], [4, '4일'], [5, '5일']]) + '</div></div>';
+    h += '<p class="xs muted pnote">부위 볼륨 60점을 목표 부위에 똑같이 나눠요. 목표를 바꾸면 지난 주 점수도 새 목표로 다시 계산해요.</p>';
+    return '<div class="panel">' + h + '</div>';
+  }
   // 부상 모드: 부위와 기간. 그 기간에는 주간 점수 목표에서 그 부위를 뺀다
-  function injuryHtml() {
+  function injuryPage() {
     const today = core.todayKST(), D = S.injDraft || (S.injDraft = { part: '하체', weeks: 4 });
     const list = (S.injuries || []).map((x, i) => ({ ...x, i })).filter((x) => !x.to || x.to >= core.addDays(today, -28));
-    let h = '<div class="card"><h2>부상 모드</h2>';
-    if (list.length) h += list.map((x) => {
+    let h = ui.pageHead('부상 모드');
+    if (list.length) h += '<div class="card">' + list.map((x) => {
       const on = (!x.from || x.from <= today) && (!x.to || x.to >= today);
       return '<div class="li"><div class="grow"><b>' + esc(x.part) + '</b> <span class="xs ' + (on ? 'warn' : 'muted') + '">' + (on ? '쉬는 중' : x.to < today ? '끝남' : '예정') + '</span><div class="xs muted">' + esc(ui.mdLabel(x.from)) + ' ~ ' + esc(x.to ? ui.mdLabel(x.to) : '끝날 때까지') + (x.memo ? ', ' + esc(x.memo) : '') + '</div></div>' +
         (on ? '<button class="link" data-act="myinjend" data-i="' + x.i + '">끝내기</button>' : '') + '<button class="link" data-act="myinjdel" data-i="' + x.i + '">빼기</button></div>';
-    }).join('');
-    h += '<div class="field"' + (list.length ? '' : ' style="margin-top:0"') + '><span>다친 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (D.part === p ? ' on' : '') + '" data-act="myinjpart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
+    }).join('') + '</div>';
+    h += '<div class="card"><h2>부상 등록</h2>';
+    h += '<div class="field" style="margin-top:0"><span>다친 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (D.part === p ? ' on' : '') + '" data-act="myinjpart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
     h += '<div class="field"><span>쉬는 기간 (오늘부터)</span><div class="seg2">' + INJ_WEEKS.map(([v, l]) => '<button class="' + (D.weeks === v ? 'on' : '') + '" data-act="myinjwk" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
-    h += '<button class="btn sub sm" data-act="myinjadd">부상 등록</button>';
-    h += '<p class="xs muted" style="margin:12px 0 0">쉬는 부위는 주간 점수 목표에서 빠지고 부위 볼륨 60점을 남은 목표 부위로 나눈다. 기록 화면에서 그 부위 종목에 표시가 뜬다.</p></div>';
+    h += '<button class="btn sub sm" data-act="myinjadd">부상 등록</button></div>';
+    h += '<p class="xs muted pnote">쉬는 부위는 주간 점수 목표에서 빠지고, 부위 볼륨 60점을 남은 목표 부위로 나눠요. 기록 화면에서 그 부위 종목에 표시가 떠요.</p>';
+    return '<div class="panel">' + h + '</div>';
+  }
+  function routinePage() {
+    let h = ui.pageHead('루틴과 내 종목') + '<div class="card"><h2>루틴</h2>';
+    h += S.routines.length ? S.routines.map((r) => '<div class="li"><div class="grow"><b>' + esc(r.name) + '</b><div class="xs muted">' + esc(r.exs.map((e) => e.name + ' ' + e.n + '세트').join(', ')) + '</div></div><button class="link" data-act="myrtdel" data-id="' + esc(r.id) + '">빼기</button></div>').join('') : '<p class="small muted" style="margin:0">기록 화면에서 「루틴으로 저장」을 누르면 여기에 생겨요.</p>';
+    h += '</div><div class="card"><h2>내 종목</h2>';
+    h += S.myEx.length ? S.myEx.map((e, i) => '<div class="li"><div class="grow"><b>' + esc(e.n) + '</b><div class="xs muted">' + esc(e.p) + '</div></div><button class="link" data-act="myexdel" data-i="' + i + '">빼기</button></div>').join('') : '<p class="small muted" style="margin:0">기록 화면 종목 찾기에서 사전에 없는 이름을 만들면 여기에 생겨요.</p>';
+    return '<div class="panel">' + h + '</div></div>';
+  }
+  function dataPage() {
+    let h = ui.pageHead('백업과 내보내기');
+    h += '<div class="card"><b>기록은 이 폰에만 있어요</b><div class="small muted" style="margin-top:6px">폰을 바꾸거나 앱을 지우기 전에 백업 파일을 내보내 두세요.<br>마지막 백업: ' + (S.lastBackup ? esc(ui.mdLabel(S.lastBackup)) : '아직 없음') + '</div></div>';
+    h += '<div class="list">' + li('mybackup', '', 'download', 'blue', '백업 파일 내보내기', '', '운동 ' + S.workouts.length + '일, 루틴, 목표 설정') +
+      '<label class="li" role="button">' + lic('upload', 'gray') + '<span class="grow">백업 파일 불러오기<span class="sub">운동멱살 백업 파일(.json)</span></span><span class="lv">' + ICON.right + '</span><input type="file" accept="application/json,.json" data-my="file" hidden></label></div>';
+    h += '<div class="list">' + li('mynotioncsv', '', 'notion', 'ink', '노션용 CSV 내보내기', '', S.notionCsvSince ? esc(ui.mdLabel(S.notionCsvSince)) + '까지 내보냈어요. 이번에는 그 뒤 기록만 나가요' : '노션 템플릿 「운동 기록」 표에 「CSV 병합」으로 넣어요') +
+      '<a class="li" href="' + NOTION_TPL_URL + '" target="_blank" rel="noopener" data-act="mynotiontpl">' + lic('notion', 'ink') + '<span class="grow">노션 템플릿 받기<span class="sub">복제해서 내 노션에 두기</span></span><span class="lv">' + ICON.right + '</span></a></div>';
+    if (S.notionCsvSince) h += '<div class="pnote"><button class="link" style="padding:0" data-act="mynotioncsvall">노션용 CSV 전체 다시 내보내기</button></div>';
+    h += '<div class="pnote" style="text-align:center"><button class="link" data-act="mywipe">모든 기록 지우기</button></div>';
+    return '<div class="panel">' + h + '</div>';
+  }
+  function importPage() {
+    let h = ui.pageHead('다른 앱 기록 가져오기');
+    h += '<div class="list"><label class="li" role="button">' + lic('upload', 'green') + '<span class="grow">기록 파일(CSV) 고르기<span class="sub">Hevy, Strong, FitNotes, 노션 템플릿</span></span><span class="lv">' + ICON.right + '</span>' + CSV_INPUT + '</label>' +
+      li('mypaste', '', 'pen', 'purple', '기록 글 붙여넣기', '', '운동 앱에서 복사한 글을 붙여 넣어요') + '</div>';
+    h += '<p class="xs muted pnote">CSV 파일을 고르면 지난 기록이 한 번에 들어와요. 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽어요. 폰에 이미 있는 날은 건너뛰어요.</p>';
+    return '<div class="panel">' + h + '</div>';
+  }
+  // 노션 연결: 개발자 본인용이라 연결돼 있거나, 앱 정보 판 번호를 5번 눌렀을 때만 목록에 보인다
+  function notionPage() {
+    let h = ui.pageHead('노션 연결') + '<div class="card">';
+    h += '<div class="small muted" style="margin-bottom:12px">' + (S.configured ? '연결됨. 저장할 때마다 노션 운동기록 표에도 한 줄씩 쌓여요.' : '쓰지 않음. 앱 키를 넣으면 노션 운동기록 표와 이어져요.') + '</div>';
+    h += '<form id="cfgForm" autocomplete="on"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>';
+    h += '<label class="field" style="margin-top:0"><span>앱 키' + (S.configured ? ' (저장돼 있어요. 바꿀 때만 넣어요)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>';
+    h += '<label class="field"><span>서버 주소 (보통 비워 둬요)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>';
+    h += '<button class="btn" type="submit">저장</button></form></div>';
+    h += '<div class="list">' + li('health', '', 'refresh', 'blue', '서버와 노션 확인', '', '<span id="healthOut">' + esc(S.healthMsg) + '</span>') +
+      li('import', '', 'download', 'green', '노션에서 지난 기록 가져오기', '', '<span id="importOut">' + esc(S.importMsg) + '</span>') + '</div>';
+    if (S.configured) h += '<p class="xs muted pnote">못 보낸 기록 ' + S.outbox.length + '건</p>';
+    return '<div class="panel">' + h + '</div>';
+  }
+  function aboutPage() {
+    const H = ui.history(), lv = H[H.length - 1].level, A = S.about || {};
+    const build = (doc.querySelector('meta[name=app-build]') || {}).content || '';
+    let upd;
+    if (!A.native) upd = '<div class="xs muted">웹판은 새 버전이 나오면 저절로 바뀌어요</div>';
+    else if (A.channel === 'play') upd = '<div class="xs muted">업데이트는 Play 스토어에서 자동으로 받아요</div><button class="link" data-act="myplay">Play 스토어에서 열기</button>';
+    else if (A.checking) upd = '<div class="xs muted">새 버전 확인 중</div>';
+    else if (S.update) upd = '<button class="btn sm" data-act="update">' + ICON.download + ' 새 버전 ' + esc(S.update.versionName) + ' 받기</button>' + (S.update.notes ? '<div class="xs muted" style="margin-top:8px">' + esc(S.update.notes) + '</div>' : '') + '<div class="xs muted" style="margin-top:8px">받아서 설치해도 기록은 그대로 남아요</div>';
+    else upd = '<div class="xs muted">최신 버전이에요</div><button class="link" data-act="myupdcheck">다시 확인</button>';
+    let h = ui.pageHead('앱 정보');
+    h += '<div class="card about"><img src="' + ui.charSrc(lv) + '" alt="" width="72" height="104"><b class="about-n">운동멱살</b>';
+    h += '<div class="small muted" data-act="myver">' + (A.native ? '버전 ' + esc(A.version || '확인 중') : '웹판 ' + esc(core.VERSION)) + '</div><div class="about-upd">' + upd + '</div></div>';
+    h += '<div class="card small"><div class="between"><span class="muted">폰에 저장된 운동</span><b class="num">' + S.workouts.length + '일</b></div>' + (S.configured ? '<div class="between" style="margin-top:8px"><span class="muted">노션으로 못 보낸 기록</span><b class="num">' + S.outbox.length + '건</b></div>' : '') + '<div class="between" style="margin-top:8px"><span class="muted">화면 판</span><span class="num" data-act="myver">' + esc(core.VERSION) + ' (' + esc(build) + ')</span></div></div>';
+    return '<div class="panel">' + h + '</div>';
+  }
+
+  // ---------- 시트 ----------
+  function charSheet() {
+    const H = ui.history(), lv = H[H.length - 1].level;
+    let h = '<div class="panel">' + sheetTop('캐릭터') + '<div class="card"><div class="my-char"><img src="' + ui.charSrc(lv) + '" alt="" width="88" height="128"><div class="grow">';
+    h += '<div class="field" style="margin-top:0"><span>성별</span>' + seg('sex', [['m', '남자'], ['f', '여자']]) + '</div>';
+    h += '<div class="field" style="margin-bottom:0"><span>옷</span>' + seg('costume', [['t', '기본 티'], ['w', '트레이닝복']]) + '</div></div></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">캐릭터는 지난 두 주 평균 점수로 자라요. 지금 등급: ' + esc(ui.LEVELS[lv - 1]) + '</p></div></div>';
     return h;
   }
+  function restSheet() {
+    return '<div class="panel">' + sheetTop('휴식 타이머') + '<div class="card">' + seg('rest', [[60, '60초'], [90, '90초'], [120, '2분'], [180, '3분']]) +
+      '<p class="xs muted" style="margin:12px 0 0">세트를 체크하면 타이머가 돌아요. 앱에서는 화면이 꺼져 있어도 알림으로 알려 줘요.</p></div></div>';
+  }
+  function unitSheet() {
+    return '<div class="panel">' + sheetTop('무게 단위') + '<div class="card">' + seg('lb', [['auto', '자동'], ['kg', '항상 kg']]) +
+      '<p class="xs muted" style="margin:12px 0 0">자동이면 기록이 대부분 파운드 핀(80lb 등)인 머신은 lb 로 보이고, 저장은 kg 로 해요. 기록 화면 종목 카드에서 종목마다 바꿀 수도 있어요.</p></div></div>';
+  }
+  const SHEET_HTML = { mychar: charSheet, myrest: restSheet, myunit: unitSheet, mygoal: goalPage, myinj: injuryPage, myrt: routinePage, mydata: dataPage, myimport: importPage, mynotion: notionPage, myabout: aboutPage };
+
+  // ---------- 저장과 파일 ----------
   async function saveInjuries() { await store.setSetting('injuries', S.injuries); ui.touch(); ui.render(); }
   async function saveProf() { await store.setSetting('profile', S.prof); ui.touch(); }
   async function exportBackup() {
@@ -88,7 +173,7 @@
     for (const k of BACKUP_KEYS) data.settings[k] = await store.getSetting(k, null);
     const fname = '운동멱살_백업_' + core.todayKST() + '.json';
     if (WM.native && WM.native.isNative()) {
-      try { await WM.native.saveText(fname, JSON.stringify(data)); } catch (e) { ui.toast('백업 파일을 만들지 못했다: ' + e.message); return; }
+      try { await WM.native.saveText(fname, JSON.stringify(data)); } catch (e) { ui.toast('백업 파일을 만들지 못했어요: ' + e.message); return; }
     } else {
       const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
       const a = doc.createElement('a');
@@ -99,14 +184,14 @@
     }
     S.lastBackup = core.todayKST();
     await store.setSetting('lastBackup', S.lastBackup);
-    ui.toast('백업 파일을 내보냈다(운동 ' + data.workouts.length + '일)');
+    ui.toast('백업 파일을 내보냈어요 (운동 ' + data.workouts.length + '일)');
     ui.render();
   }
   async function importBackup(file) {
     const text = await file.text();
     let d;
-    try { d = JSON.parse(text); } catch (e) { ui.toast('백업 파일이 아니다'); return; }
-    if (!d || d.app !== 'workout-mugsal' || !Array.isArray(d.workouts)) { ui.toast('운동멱살 백업 파일이 아니다'); return; }
+    try { d = JSON.parse(text); } catch (e) { ui.toast('백업 파일이 아니에요'); return; }
+    if (!d || d.app !== 'workout-mugsal' || !Array.isArray(d.workouts)) { ui.toast('운동멱살 백업 파일이 아니에요'); return; }
     let n = 0;
     for (const w of d.workouts) if (w && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Array.isArray(w.exercises)) { await store.put('workouts', w); n++; }
     for (const k of BACKUP_KEYS) if (d.settings && d.settings[k] !== null && d.settings[k] !== undefined) await store.setSetting(k, d.settings[k]);
@@ -114,7 +199,7 @@
     for (const [k, v] of Object.entries(d.aliases || {})) await store.setDict('aliases', k, v);
     await ui.loadAll();
     ui.render();
-    ui.toast('백업에서 운동 ' + n + '일을 불러왔다');
+    ui.toast('백업에서 운동 ' + n + '일을 불러왔어요');
   }
   // ---------- 다른 앱 기록 파일(CSV) ----------
   function csvRead(text, unit) {
@@ -141,24 +226,24 @@
   }
   async function csvOpen(file) {
     let text;
-    try { text = await file.text(); } catch (e) { ui.toast('파일을 읽지 못했다'); return; }
+    try { text = await file.text(); } catch (e) { ui.toast('파일을 읽지 못했어요'); return; }
     const r = csvRead(text, 'kg');
-    if (r.error) { ui.toast('기록 파일로 읽지 못했다: ' + r.error); return; }
-    if (!r.workouts.length) { ui.toast('파일에 세트가 없다'); return; }
+    if (r.error) { ui.toast('기록 파일로 읽지 못했어요: ' + r.error); return; }
+    if (!r.workouts.length) { ui.toast('파일에 세트가 없어요'); return; }
     S.csvText = text;
     ui.openSheet('mycsv', r);
   }
   function csvSheetHtml() {
     const r = S.sheetData || {};
     const dot = (d) => String(d || '').replace(/-/g, '.');
-    let h = '<div class="panel"><div class="top"><h1>다른 앱 기록 가져오기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card">';
-    h += '<div class="small muted">' + esc(r.app === '표' ? '표 파일' : r.app + ' 파일') + '로 읽었다</div>';
+    let h = '<div class="panel">' + sheetTop('다른 앱 기록 가져오기') + '<div class="card">';
+    h += '<div class="small muted">' + esc(r.app === '표' ? '표 파일' : r.app + ' 파일') + '로 읽었어요</div>';
     h += '<div class="big num" style="margin-top:4px">' + (r.fresh || []).length + '일</div>';
     h += '<p class="small" style="margin:8px 0 0">파일: 운동 ' + (r.workouts || []).length + '일, 세트 ' + core.fmtInt(r.sets || 0) + '개 (' + esc(dot(r.first) + ' ~ ' + dot(r.last)) + ')</p>';
-    h += '<p class="small" style="margin:4px 0 0">' + (r.skip ? '폰에 기록이 있는 ' + r.skip + '일은 건너뛰고 ' : '') + '새로 ' + (r.fresh || []).length + '일을 더한다' + (r.bad ? '. 날짜나 종목이 없는 ' + r.bad + '줄은 뺐다' : '') + '</p>';
-    if (r.renamed || (r.kept || []).length) h += '<p class="xs muted" style="margin:8px 0 0">' + (r.renamed ? '종목 이름 ' + r.renamed + '개를 한국어 이름으로 바꿨다. ' : '') + ((r.kept || []).length ? '사전에 없는 ' + r.kept.length + '개는 그대로 둔다: ' + esc(r.kept.slice(0, 5).join(', ')) + (r.kept.length > 5 ? ' 외 ' + (r.kept.length - 5) : '') : '') + '</p>';
+    h += '<p class="small" style="margin:4px 0 0">' + (r.skip ? '폰에 기록이 있는 ' + r.skip + '일은 건너뛰고 ' : '') + '새로 ' + (r.fresh || []).length + '일을 더해요' + (r.bad ? '. 날짜나 종목이 없는 ' + r.bad + '줄은 뺐어요' : '') + '</p>';
+    if (r.renamed || (r.kept || []).length) h += '<p class="xs muted" style="margin:8px 0 0">' + (r.renamed ? '종목 이름 ' + r.renamed + '개를 한국어 이름으로 바꿨어요. ' : '') + ((r.kept || []).length ? '사전에 없는 ' + r.kept.length + '개는 그대로 둬요: ' + esc(r.kept.slice(0, 5).join(', ')) + (r.kept.length > 5 ? ' 외 ' + (r.kept.length - 5) : '') : '') + '</p>';
     if (!r.unitKnown) h += '<div class="field"><span>파일의 무게 단위</span><div class="seg2">' + [['kg', 'kg'], ['lb', '파운드 (lb)']].map(([v, l]) => '<button class="' + (r.unit === v ? 'on' : '') + '" data-act="mycsvunit" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
-    h += '<div class="stack" style="margin-top:16px">' + ((r.fresh || []).length ? '<button class="btn" data-act="mycsvgo">' + r.fresh.length + '일 가져오기</button>' : '<p class="small muted" style="margin:0;text-align:center">새로 들어올 날이 없다</p>') + '<button class="btn gray" data-act="close">닫기</button></div></div></div>';
+    h += '<div class="stack" style="margin-top:16px">' + ((r.fresh || []).length ? '<button class="btn" data-act="mycsvgo">' + r.fresh.length + '일 가져오기</button>' : '<p class="small muted" style="margin:0;text-align:center">새로 들어올 날이 없어요</p>') + '<button class="btn gray" data-act="close">닫기</button></div></div></div>';
     return h;
   }
   async function csvImport() {
@@ -170,7 +255,7 @@
     ui.closeSheet();
     await ui.loadAll();
     ui.render();
-    ui.toast('다른 앱 기록 ' + n + '일을 가져왔다');
+    ui.toast('다른 앱 기록 ' + n + '일을 가져왔어요');
   }
   // 노션 템플릿 「운동 기록」 표에 넣을 CSV (하루 한 줄)
   // 처음에는 전부, 그다음부터는 지난번에 내보낸 날 뒤의 새 기록만(노션 「CSV 병합」은 같은 날이 또 들어가면 줄이 겹친다)
@@ -179,10 +264,10 @@
     const list = S.workouts.filter((w) => w.date > since);
     const text = core.notionCsv(list, ui.partDict ? ui.partDict() : null);
     const n = text.split('\n').length - 1;
-    if (!n) { ui.toast(since ? ui.mdLabel(since) + ' 뒤로 새 기록이 없다' : '내보낼 운동 기록이 없다'); return; }
+    if (!n) { ui.toast(since ? ui.mdLabel(since) + ' 뒤로 새 기록이 없어요' : '내보낼 운동 기록이 없어요'); return; }
     const fname = '운동멱살_노션용_' + core.todayKST() + '.csv';
     if (WM.native && WM.native.isNative()) {
-      try { await WM.native.saveText(fname, text, '노션용 CSV 저장'); } catch (e) { ui.toast('파일을 만들지 못했다: ' + e.message); return; }
+      try { await WM.native.saveText(fname, text, '노션용 CSV 저장'); } catch (e) { ui.toast('파일을 만들지 못했어요: ' + e.message); return; }
     } else {
       const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
       const a = doc.createElement('a');
@@ -193,10 +278,26 @@
     }
     S.notionCsvSince = list.reduce((m, w) => (w.date > m ? w.date : m), since);
     await store.setSetting('notionCsvSince', S.notionCsvSince);
-    ui.toast('노션용 CSV 를 만들었다(' + (since ? '새 기록 ' : '운동 ') + n + '일)');
+    ui.toast('노션용 CSV 를 만들었어요 (' + (since ? '새 기록 ' : '운동 ') + n + '일)');
     ui.render();
   }
+  // 앱 정보: 버전과 새 버전 여부를 읽어 다시 그린다
+  async function openAbout() {
+    const native = !!(WM.native && WM.native.isNative());
+    S.about = { native, checking: native };
+    ui.openSheet('myabout');
+    if (!native) return;
+    const [info, channel] = await Promise.all([ui.appInfo(), ui.getChannel()]);
+    S.about.version = info ? info.version + ' (' + info.build + ')' : '';
+    S.about.channel = channel;
+    if (S.sheet === 'myabout') ui.renderSheet();
+    await ui.checkUpdate(true);
+    S.about.checking = false;
+    if (S.sheet === 'myabout') ui.renderSheet();
+  }
+
   async function act(a, el, ds) {
+    if (a === 'myopen') { if (ds.v === 'myabout') await openAbout(); else ui.openSheet(ds.v); return true; }
     if (a === 'myset') {
       const k = ds.k, v = ds.v;
       S.prof[k] = ['sets', 'days', 'rest'].includes(k) ? +v : v;
@@ -206,18 +307,18 @@
     }
     if (a === 'mypart') {
       const p = ds.v, P = S.prof;
-      if (P.parts.includes(p)) { if (P.parts.length === 1) { ui.toast('목표 부위는 1개 이상이다'); return true; } P.parts = P.parts.filter((x) => x !== p); }
+      if (P.parts.includes(p)) { if (P.parts.length === 1) { ui.toast('목표 부위는 1개 이상 골라 주세요'); return true; } P.parts = P.parts.filter((x) => x !== p); }
       else P.parts = PARTS6.filter((x) => x === p || P.parts.includes(x));
       await saveProf(); ui.render(); return true;
     }
-    if (a === 'myinjpart') { S.injDraft.part = ds.v; ui.render(); return true; }
-    if (a === 'myinjwk') { S.injDraft.weeks = +ds.v; ui.render(); return true; }
+    if (a === 'myinjpart') { S.injDraft.part = ds.v; ui.renderSheet(); return true; }
+    if (a === 'myinjwk') { S.injDraft.weeks = +ds.v; ui.renderSheet(); return true; }
     if (a === 'myinjadd') {
       const D = S.injDraft, from = core.todayKST();
       S.injuries = (S.injuries || []).concat([{ part: D.part, from, to: core.addDays(from, D.weeks * 7 - 1), memo: '' }]);
-      await saveInjuries(); ui.toast(D.part + ' 부상 모드를 켰다(' + D.weeks + '주)'); return true;
+      await saveInjuries(); ui.toast(D.part + ' 부상 모드를 켰어요 (' + D.weeks + '주)'); return true;
     }
-    if (a === 'myinjend') { const x = S.injuries[+ds.i]; if (x) { x.to = core.addDays(core.todayKST(), -1) < x.from ? x.from : core.addDays(core.todayKST(), -1); await saveInjuries(); ui.toast(x.part + ' 부상 모드를 끝냈다'); } return true; }
+    if (a === 'myinjend') { const x = S.injuries[+ds.i]; if (x) { x.to = core.addDays(core.todayKST(), -1) < x.from ? x.from : core.addDays(core.todayKST(), -1); await saveInjuries(); ui.toast(x.part + ' 부상 모드를 끝냈어요'); } return true; }
     if (a === 'myinjdel') { S.injuries.splice(+ds.i, 1); await saveInjuries(); return true; }
     if (a === 'myrtdel') { S.routines = S.routines.filter((r) => r.id !== ds.id); await store.setSetting('routines', S.routines); ui.render(); return true; }
     if (a === 'myexdel') { S.myEx.splice(+ds.i, 1); await store.setSetting('myEx', S.myEx); ui.render(); return true; }
@@ -226,12 +327,14 @@
     if (a === 'mycsvgo') { await csvImport(); return true; }
     if (a === 'mynotioncsv') { await exportNotionCsv(false); return true; }
     if (a === 'mynotioncsvall') { await exportNotionCsv(true); return true; }
-    if (a === 'mypaste') { S.mode = 'paste'; ui.goTab('rec'); return true; }
+    if (a === 'mypaste') { S.sheet = null; S.sheetBack = null; S.sheetData = null; S.mode = 'paste'; ui.goTab('rec'); return true; }
     if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
     if (a === 'mynotiontpl') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(NOTION_TPL_URL); return true; } return false; }
     if (a === 'myprivacy') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(PRIVACY_URL); return true; } return false; }
+    if (a === 'myplay') { if (WM.native) WM.native.openUrl(ui.PLAY_PAGE); return true; }
+    if (a === 'myupdcheck') { S.about = { ...(S.about || {}), checking: true }; ui.renderSheet(); await ui.checkUpdate(true); S.about.checking = false; ui.renderSheet(); if (!S.update) ui.toast('최신 버전이에요'); return true; }
     if (a === 'mywipego') { await wipeAll(); return true; }
-    if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('개인 연결 설정을 열었다'); } return true; }
+    if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('노션 연결 설정을 열었어요. 마이 목록에 보여요'); } return true; }
     return false;
   }
   async function change(el) {
@@ -245,16 +348,17 @@
   async function wipeAll() {
     for (const s of STORES) await store.clear(s);
     try { for (const k of Object.keys(localStorage)) if (k.indexOf('wm_') === 0) localStorage.removeItem(k); } catch (e) { /* 없음 */ }
+    S.sheetBack = null;
     ui.closeSheet();
-    ui.toast('모든 기록을 지웠다');
+    ui.toast('모든 기록을 지웠어요');
     setTimeout(() => location.reload(), 600);
   }
   function wipeSheetHtml() {
-    let h = '<div class="panel"><div class="top"><h1>모든 기록 지우기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card">';
-    h += '<p class="small" style="margin-top:0">이 폰에 저장된 운동 ' + S.workouts.length + '일, 루틴, 내 종목, 목표 설정을 모두 지운다. 되돌릴 수 없다.</p>';
-    h += '<p class="small muted">' + (S.lastBackup ? '마지막 백업 파일: ' + esc(ui.mdLabel(S.lastBackup)) + '. ' : '아직 백업 파일을 내보낸 적이 없다. ') + '남겨 두려면 먼저 백업 파일을 내보낸다.' + (S.configured ? ' 노션으로 보낸 기록은 노션에 그대로 남는다.' : '') + '</p>';
-    h += '<div class="stack"><button class="btn danger" data-act="mywipego">모두 지운다</button><button class="btn sub" data-act="mybackup">먼저 백업 파일 내보내기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+    let h = '<div class="panel">' + sheetTop('모든 기록 지우기') + '<div class="card">';
+    h += '<p class="small" style="margin-top:0">이 폰에 저장된 운동 ' + S.workouts.length + '일, 루틴, 내 종목, 목표 설정을 모두 지워요. 되돌릴 수 없어요.</p>';
+    h += '<p class="small muted">' + (S.lastBackup ? '마지막 백업 파일: ' + esc(ui.mdLabel(S.lastBackup)) + '. ' : '아직 백업 파일을 내보낸 적이 없어요. ') + '남겨 두려면 먼저 백업 파일을 내보내 주세요.' + (S.configured ? ' 노션으로 보낸 기록은 노션에 그대로 남아요.' : '') + '</p>';
+    h += '<div class="stack"><button class="btn danger" data-act="mywipego">모두 지우기</button><button class="btn sub" data-act="mybackup">먼저 백업 파일 내보내기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
     return h;
   }
-  WM.mods.my = { html, act, change, init, sheets: { mywipe: wipeSheetHtml, mycsv: csvSheetHtml }, CSV_INPUT };
+  WM.mods.my = { html, act, change, init, sheets: { mywipe: wipeSheetHtml, mycsv: csvSheetHtml, ...SHEET_HTML }, CSV_INPUT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

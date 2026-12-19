@@ -1,5 +1,5 @@
 /* 운동멱살 native.js: 안드로이드 앱(Capacitor)에서만 쓰는 도우미. 웹판에서는 모두 그냥 넘어간다.
- * 백업 파일 저장(파일 쓰기 + 공유 창), 뒤로 가기 버튼, 바깥 주소 열기 */
+ * 백업 파일 저장(파일 쓰기 + 공유 창), 뒤로 가기 버튼, 바깥 주소 열기, 앱 버전(업데이트 확인용), 앱으로 돌아왔을 때 */
 (function (root) {
   const WM = root.WM = root.WM || {};
   const cap = () => root.Capacitor;
@@ -17,6 +17,10 @@
   function onBack(fn) { const A = plugin('App'); if (A) A.addListener('backButton', fn); }
   function exit() { const A = plugin('App'); if (A) A.exitApp(); }
   function openUrl(u) { const B = plugin('Browser'); if (B) return B.open({ url: u }); root.open(u, '_blank', 'noopener'); return null; }
+  // 앱 버전: build 는 versionCode(빌드 번호), version 은 versionName(1.0.N). 웹판은 null
+  async function appInfo() { const A = plugin('App'); if (!A || !A.getInfo) return null; try { const i = await A.getInfo(); return { build: +i.build || 0, version: String(i.version || '') }; } catch (e) { return null; } }
+  // 앱을 다시 열었을 때(백그라운드에서 돌아옴)
+  function onResume(fn) { const A = plugin('App'); if (A) A.addListener('resume', fn); }
 
-  WM.native = { isNative, saveText, onBack, exit, openUrl };
+  WM.native = { isNative, saveText, onBack, exit, openUrl, appInfo, onResume };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
