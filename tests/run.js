@@ -1117,10 +1117,91 @@ test('화면 글은 해요체(식단멱살과 같은 말투): 다체 문장 끝�
   }
   const END = /(한다|된다|있다|없다|했다|였다|이다|않다|진다|린다|른다|는다|었다|았다|뒤다|왔다|났다|켰다|냈다|썼다|웠다|렸다|다르다|틀리다|아니다|센다|본다|둔다|보자)(?=$|[\s.,)!?<:(])/;
   const bad = [];
-  for (const f of ['app.js', 'rec.js', 'cal.js', 'my.js', 'core.js', 'api.js', 'native.js', 'fresh.js']) {
+  for (const f of ['app.js', 'rec.js', 'cal.js', 'my.js', 'core.js', 'api.js', 'native.js', 'fresh.js', 'notify.js', 'share.js', 'body.js']) {
     for (const s of literals(fs.readFileSync(path.join(root, 'www', 'js', f), 'utf8'))) { const t = s.replace(/<[^>]*>/g, ' '); if (/[가-힣]/.test(t) && END.test(t)) bad.push(f + ': ' + t.slice(0, 40)); }
   }
   eq(bad, []);
+});
+
+// ============ 18. 0.5.0: 식단멱살 틀 이식(성적표, 알림, 공유, 체중, 화면 색) (2026-12-22) ============
+test('daysBetween, dowNum, josa', () => {
+  assert.equal(core.daysBetween('2026-12-28', '2027-01-04'), 7);
+  assert.equal(core.daysBetween('2026-12-22', '2026-12-22'), 0);
+  assert.equal(core.dowNum('2026-12-22'), 2);
+  assert.equal(core.dowNum('2026-12-27'), 0);
+  assert.equal(core.josa('등', '은', '는'), '은');
+  assert.equal(core.josa('하체', '은', '는'), '는');
+  assert.equal(core.josa('팔', '이', '가'), '이');
+  assert.equal(core.josa('ABC', '은', '는'), '는');
+});
+test('noteView: 노션 AI 계산 줄(총 N세트, 볼륨 보존 환산, 실제 평균 중량)은 보이지 않는다', () => {
+  assert.equal(core.noteView('컨디션 좋음\n총 18세트\n볼륨 보존 환산: 벤치 60kg\n실제 평균 중량 57.5kg'), '컨디션 좋음');
+  assert.equal(core.noteView('어깨 무거움 / 총 12세트 / 다음엔 가볍게'), '어깨 무거움\n다음엔 가볍게');
+  assert.equal(core.noteView(''), '');
+  const calc = ['실제 총 24회, 5세트, 1,820kg, 속성 중량 72.8kg은 볼륨 보존용 역산값', '실제 총 33회, 3세트, 1,049.4kg', '메인 운동 중량은 볼륨 보존을 위한 환산값이며 실제 세트 중량은 위 기록 참조', '총 2,000kg, 5세트, 25회', '총 7세트, 31회, 볼륨 2,225kg'];
+  assert.equal(core.noteView(['허리 조심'].concat(calc).join('\n')), '허리 조심');
+  assert.equal(core.noteView('총 461kcal\n러닝 5km'), '총 461kcal\n러닝 5km');
+  assert.equal(core.noteView('풋살 2시간, 골 2개'), '풋살 2시간, 골 2개');
+});
+test('goalStreak: 주 목표를 채운 주가 몇 주 이어졌나(쉼 주 건너뜀, 이번 주는 채웠을 때만)', () => {
+  const G = (days, rest) => ({ days, goalDays: 3, rest: !!rest });
+  assert.equal(core.goalStreak([G(3), G(1), G(3), G(0, true), G(4), G(0)]), 2);
+  assert.equal(core.goalStreak([G(3), G(3), G(3)]), 3);
+  assert.equal(core.goalStreak([G(1), G(2)]), 0);
+  assert.equal(core.goalStreak([]), 0);
+});
+test('weekReport: 지난주 성적표(운동한 날, 본세트, 볼륨, 가장 센 날, 결론, 이번 주 한 가지)', () => {
+  const S5 = (kg, reps, n) => Array.from({ length: n }, () => ({ kg, reps, type: 'n' }));
+  const ws = [
+    { date: '2026-12-14', exercises: [{ name: '벤치프레스', sets: S5(60, 10, 5) }] },
+    { date: '2026-12-16', exercises: [{ name: '스쿼트', sets: S5(80, 8, 4) }] },
+    { date: '2026-12-22', exercises: [{ name: '벤치프레스', sets: S5(60, 10, 3) }] },
+  ];
+  const r = core.weekReport(ws, '2026-12-14', { parts: ['가슴', '등', '하체'], sets: 10, days: 3 }, 10);
+  assert.equal(r.sunday, '2026-12-20');
+  assert.equal(r.n, 2); assert.equal(r.days, 2); assert.equal(r.sets, 9); assert.equal(r.vol, 5560);
+  assert.equal(r.best.date, '2026-12-14'); assert.equal(r.best.sets, 5);
+  assert.equal(r.weak, '등');
+  assert.ok(r.line.includes('등은 0세트'), r.line);
+  assert.equal(r.todo, '이번 주 등 10세트 채우기');
+  assert.equal(r.delta, r.total - 10);
+  const e = core.weekReport(ws, '2026-11-30', { parts: ['가슴'], sets: 10, days: 3 }, null);
+  assert.equal(e.n, 0); assert.equal(e.delta, null); assert.equal(e.best, null);
+});
+test('buildNotifs: 운동하는 요일(그날 운동했으면 빠짐), 쉰 날 4일째, 월요일 8시 30분 성적표', () => {
+  const cfg = { on: true, days: [1, 3, 5], time: '19:00', weekly: true, idle: true };
+  const L = core.buildNotifs(cfg, { today: '2026-12-22', now: '10:00', trained: ['2026-12-22'], lastActive: '2026-12-21', weekly: { title: 'T', body: 'B' } });
+  eq(L.map((n) => [n.kind, n.date, n.time, n.id]), [['remind', '2026-12-23', '19:00', 8101], ['idle', '2026-12-25', '19:00', 8200], ['weekly', '2026-12-28', '08:30', 8300], ['remind', '2026-12-28', '19:00', 8106]]);
+  assert.equal(L[2].title, 'T');
+  // 오늘이 운동하는 요일이어도 이미 운동했거나 시각이 지나면 울리지 않는다
+  const L2 = core.buildNotifs({ ...cfg, idle: false, weekly: false }, { today: '2026-12-23', now: '10:00', trained: ['2026-12-23'], lastActive: '2026-12-23' });
+  assert.ok(!L2.some((n) => n.date === '2026-12-23'));
+  const L3 = core.buildNotifs({ ...cfg, idle: false, weekly: false }, { today: '2026-12-23', now: '20:00', trained: [], lastActive: null });
+  assert.ok(!L3.some((n) => n.date === '2026-12-23'));
+  // 꺼 두면 아무것도, id 는 격치지 않는다
+  eq(core.buildNotifs({ ...cfg, on: false }, { today: '2026-12-22' }), []);
+  assert.equal(new Set(L.map((n) => n.id)).size, L.length);
+  assert.ok(L.every((n) => !/[\u00b7\u2014]/.test(n.title + n.body)));
+});
+test('화면 파일: 모두 문법이 맞고, index 순서(motion → app → 모듈 → my)', () => {
+  const dir = path.join(root, 'www', 'js');
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) new Function(fs.readFileSync(path.join(dir, f), 'utf8'));
+  const idx = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8');
+  const at = (n) => idx.indexOf('js/' + n + '.js');
+  for (const n of ['motion', 'notify', 'share', 'body']) assert.ok(at(n) > 0, n + '.js 가 index 에 있다');
+  assert.ok(at('motion') < at('app'), 'motion.js 가 app.js 앞');
+  for (const n of ['notify', 'share', 'body']) assert.ok(at('app') < at(n) && at(n) < at('my'), n + '.js 는 app.js 뒤, my.js 앞');
+  const my = fs.readFileSync(path.join(dir, 'my.js'), 'utf8');
+  for (const k of ['weights', 'notify', 'theme', 'shareHide']) assert.ok(new RegExp("BACKUP_KEYS = \\[[^\\]]*'" + k + "'").test(my), '백업에 ' + k);
+});
+test('native: 웹판에서는 공유 그림도 false', async () => {
+  const g = { WM: {} };
+  new Function('globalThis', fs.readFileSync(path.join(root, 'www', 'js', 'native.js'), 'utf8'))(g);
+  assert.equal(await g.WM.native.shareImage('a.png', 'data:image/png;base64,AAAA'), false);
+});
+test('처리방침: 체중, 알림, 공유 그림, 의견 메일을 적고 서버로 보내지 않는다고 밝힌다', () => {
+  const p = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
+  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', 'v1.4', 'Version 1.4']) assert.ok(p.includes(w), w);
 });
 
 // ============ 실행 ============
