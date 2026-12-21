@@ -892,7 +892,7 @@
       .trim();
     // 화면에 필요 없는 기록 규칙, 출처, 검산 줄
     const junk = /(https?:\/\/|^(원본|Hevy)\s*:|매핑|메인\s*\d|슬롯|옵션에 없어|평균 계산 제외|^출처\s*:|Hevy|volume|vol\b|볼륨 검산|신규 목표 등록|세트 합계 \d+회 기입)/i;
-    const keep = (l) => l && !junk.test(l);
+    const keep = (l) => l && !junk.test(l) && !NOTE_CALC.test(l);
     if (lines.some((l) => /^◦/.test(l))) return lines.filter((l) => /^◦/.test(l)).map((l) => l.replace(/^◦\s*(메모:\s*)?/, '')).map(clean).filter(keep).join('\n');
     let out = lines.map(clean);
     // 근력 날: 세트 줄(무게×횟수), 종목 이름만 있는 줄은 세트로 이미 보인다
@@ -1229,6 +1229,110 @@
     return Object.values(c).sort((a, b) => b.n - a.n || (a.last < b.last ? 1 : -1)).slice(0, n || 4);
   }
 
+  // ---------- 0.5.0 (2026-12-22): 식단멱살 틀 2차(성적표, 연속 주, 알림, 메모 거르기) ----------
+  // 날짜 두 개 사이 날 수(b - a)
+  function daysBetween(a, b) {
+    const t = (d) => { const [y, m, dd] = String(d).split('-').map(Number); return Date.UTC(y, m - 1, dd); };
+    return Math.round((t(b) - t(a)) / 86400000);
+  }
+  // 요일 번호(0 일요일 ~ 6 토요일)
+  function dowNum(d) { const [y, m, dd] = String(d).split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)).getUTCDay(); }
+  // 화면에 보일 메모: 노션 AI 가 적은 볼륨 계산, 검산 줄은 뺀다. 저장된 메모는 그대로 두고 보일 때만 거른다
+  const NOTE_CALC = /^(총\s*\d+\s*세트|총\s*[\d,.]+\s*kg|실제\s*총\s*\d|볼륨\s*(보존|환산|검산|계산)|실제\s*평균\s*중량|세트\s*합계)|볼륨\s*보존|속성\s*중량|역산|볼륨\s*[\d,.]+\s*kg\s*$|\d\.\d{5,}\s*kg/i;
+  function noteView(note) {
+    return String(note || '').split(/\n+|\s+\/\s+/).map((l) => l.trim()).filter((l) => l && !NOTE_CALC.test(l)).join('\n');
+  }
+  // 받침이 있으면 a, 없으면 b (은/는, 이/가, 을/를)
+  function josa(word, a, b) {
+    const c = String(word || '').trim().slice(-1).charCodeAt(0);
+    if (!(c >= 0xac00 && c <= 0xd7a3)) return b;
+    return (c - 0xac00) % 28 ? a : b;
+  }
+  // 주 목표 일수를 채운 주가 몇 주 이어졌나. 진행 중인 이번 주는 이미 채웠을 때만 센다. 쉼 주는 건너뛴다
+  function goalStreak(list) {
+    let n = 0;
+    for (let i = (list || []).length - 1; i >= 0; i--) {
+      const w = list[i];
+      if (!w || w.rest) continue;
+      const met = w.days >= w.goalDays;
+      if (i === list.length - 1 && !met) continue;
+      if (!met) break;
+      n++;
+    }
+    return n;
+  }
+  // 한 주 성적표(식단멱살 「지난주 성적표」와 같은 틀): 점수, 운동한 날, 본세트, 볼륨, 가장 센 날, 결론 한 줄, 이번 주 한 가지
+  // prevTotal 은 그 전 주 점수(없으면 null)
+  function weekReport(workouts, monday, opt, prevTotal) {
+    const w = weekScore100(workouts, monday, opt);
+    const sunday = addDays(monday, 6);
+    const act = (workouts || []).filter((x) => x && x.date >= monday && x.date <= sunday && isActiveDay(x));
+    let vol = 0, best = null, liftDays = 0;
+    for (const d of act) {
+      let ds = 0, dv = 0;
+      for (const ex of d.exercises || []) {
+        if (isCardioExercise(ex.name, ex.sets)) continue;
+        for (const s of ex.sets || []) { const r = repsOf(s); if (!(r > 0) || (s && s.type === 'w')) continue; ds++; dv += kgOf(s) * r; }
+      }
+      vol += dv;
+      if (ds) { liftDays++; if (!best || ds > best.sets || (ds === best.sets && dv > best.vol)) best = { date: d.date, sets: ds, vol: Math.round(dv) }; }
+    }
+    const sets = SIX.reduce((a, p) => a + (w.g[p] || 0), 0);
+    const ratio = (p) => (w.goalSets ? (w.g[p] || 0) / w.goalSets : 1);
+    const weak = w.parts.slice().sort((a, b) => ratio(a) - ratio(b))[0];
+    const allFull = w.parts.length > 0 && w.parts.every((p) => ratio(p) >= 1);
+    const pr = w.prs[0] || null, rp = w.repPrs[0] || null;
+    const good = w.days >= w.goalDays ? '운동 ' + w.goalDays + '일 목표를 채웠고'
+      : pr ? pr.name + ' 기록을 넘었고'
+      : allFull ? '목표 부위를 다 채웠고' : '';
+    const bad = !act.length ? '운동한 날이 없어요'
+      : weak && ratio(weak) < 0.5 ? weak + josa(weak, '은', '는') + ' ' + (w.g[weak] || 0) + '세트뿐이에요'
+      : w.days < w.goalDays ? '운동한 날이 ' + w.days + '일이에요'
+      : weak && ratio(weak) < 1 ? weak + ' 세트가 조금 모자라요' : '';
+    const line = good && bad ? good + ', ' + bad : good ? good.replace(/고$/, '어요') : bad || '고르게 잘 채운 한 주였어요';
+    const todo = weak && ratio(weak) < 1 ? '이번 주 ' + weak + ' ' + w.goalSets + '세트 채우기'
+      : w.days < w.goalDays ? '이번 주 ' + w.goalDays + '일 운동하기'
+      : !pr && !rp ? '자주 하는 종목 하나 무게 올려 보기'
+      : '지금처럼 주 ' + w.goalDays + '일 이어가기';
+    const delta = prevTotal === null || prevTotal === undefined ? null : w.total - prevTotal;
+    return { monday, sunday, n: act.length, liftDays, days: w.days, goalDays: w.goalDays, total: w.total, delta, sets, vol: Math.round(vol), best, prs: w.prs, repPrs: w.repPrs, weak, line, todo, score: w };
+  }
+  // 폰 알림 계획(앞으로 7일). 식단멱살 buildNotifs 와 같은 생각: 매번 다시 계산해 통째로 다시 예약한다
+  // cfg: { on, days:[요일 번호], time:'19:00', weekly, idle }, ctx: { today, now:'HH:MM', trained:[날짜], lastActive, weekly:{title, body} }
+  const NOTIF_ID = { remind: 8100, idle: 8200, weekly: 8300 };
+  function buildNotifs(cfg, ctx) {
+    if (!cfg || !cfg.on || !ctx || !ctx.today) return [];
+    const out = [], today = ctx.today, now = ctx.now || '00:00', time = cfg.time || '19:00';
+    const trained = new Set(ctx.trained || []);
+    const future = (d, t) => d > today || (d === today && t > now);
+    // 쉰 날 알림: 마지막 운동 뒤 4일째(내일까지 쉬면 흐물). 이미 지났으면 다음 알림 시각에 한 번
+    let idleDate = null;
+    if (cfg.idle !== false && ctx.lastActive) {
+      let d = addDays(ctx.lastActive, 4);
+      if (!future(d, time)) d = future(today, time) ? today : addDays(today, 1);
+      if (daysBetween(today, d) <= 6) {
+        idleDate = d;
+        const idle = daysBetween(ctx.lastActive, d);
+        out.push({ id: NOTIF_ID.idle, kind: 'idle', date: d, time, title: idle + '일째 쉬고 있어요', body: idle >= 5 ? '캐릭터가 흐물해졌어요. 가볍게 한 번만 해도 돌아와요' : '내일까지 쉬면 캐릭터가 흐물해져요. 오늘 가볍게 해 볼까요' });
+      }
+    }
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(today, i);
+      if (!(cfg.days || []).includes(dowNum(d)) || trained.has(d) || d === idleDate || !future(d, time)) continue;
+      out.push({ id: NOTIF_ID.remind + i, kind: 'remind', date: d, time, title: '오늘은 운동하는 날이에요', body: '세트를 채우면 이번 주 점수가 올라요' });
+    }
+    if (cfg.weekly !== false) {
+      for (let i = 0; i < 8; i++) {
+        const d = addDays(today, i);
+        if (dowNum(d) !== 1 || !future(d, '08:30')) continue;
+        const wk = ctx.weekly || {};
+        out.push({ id: NOTIF_ID.weekly, kind: 'weekly', date: d, time: '08:30', title: wk.title || '지난주 성적표가 나왔어요', body: wk.body || '점수와 이번 주 한 가지를 확인해 보세요' });
+        break;
+      }
+    }
+    return out.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
+  }
+
   // ---------- 노션 기록 행에서 주 단위 풋살 횟수 ----------
   function weekFutsal(workouts, monday) {
     const sunday = addDays(monday, 6);
@@ -1236,7 +1340,7 @@
   }
 
   return {
-    VERSION: '0.4.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.5.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
@@ -1245,5 +1349,6 @@
     e1rm, weekBest, buildWeeks, weekScores, weekFutsal, isCardioExercise, mergeByName, learnAliases,
     THRESHOLDS, KEY3,
     SIX, LV_CUT, SCORE_GOAL, six, exKey, hasLift, isActiveDay, bests, weekScore100, level100, scoreHistory, needThisWeek, prTimeline, e1rmSeries, topLifts, freqLifts,
+    daysBetween, dowNum, noteView, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
   };
 });

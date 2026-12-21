@@ -537,10 +537,41 @@
     if (lab) lab.textContent = (si + 1) + '세트';
   });
 
+  // 홈에서 바로 시작(0.5.0): 부위 타일은 그 부위 탭으로 종목 고르기를 열고, 자주 하는 종목 칩은 그 종목을 바로 더한다
+  function readyToday() {
+    const R = S.rec;
+    if (R.exs.length && R.mode === 'edit') { ui.toast('고치던 기록이 있어요. 먼저 저장하거나 그만둬 주세요'); return false; }
+    if (!R.exs.length) { R.date = core.todayKST(); R.mode = 'new'; }
+    S.mode = 'session';
+    return true;
+  }
+  function openPick(part) {
+    if (!readyToday()) { ui.goTab('rec'); return; }
+    const tab = ex().TABS.includes(part) ? part : '전체';
+    S.pick = { tab, q: '', sel: [], newPart: part || '가슴', newM: 'w' };
+    ui.goTab('rec');
+    ui.openSheet('pick');
+  }
+  function quickAdd(names) {
+    if (!readyToday()) { ui.goTab('rec'); return; }
+    let n = 0;
+    for (const name of names || []) if (!S.rec.exs.some((e) => e.name === name)) { addEx(name); n++; }
+    saveDraft();
+    ui.goTab('rec'); renderTimer();
+    if (n) ui.toast(names.length > 1 ? n + '종목을 더했어요' : '「' + names[0] + '」 더했어요. 지난번 값이 깔려 있어요');
+  }
+  function startRoutine(id) {
+    const r = S.routines.find((x) => x.id === id);
+    if (!r || !readyToday()) { ui.goTab('rec'); return; }
+    for (const e of r.exs) if (!S.rec.exs.some((x) => x.name === e.name)) addEx(e.name, e.n);
+    saveDraft(); ui.goTab('rec'); renderTimer();
+    ui.toast('루틴 「' + r.name + '」 불러왔어요');
+  }
+
   async function init() {
     const d = await store.getSetting('recDraft', null);
     if (d && Array.isArray(d.exs)) S.rec = { ...blank(), ...d, act: {} };
     renderTimer();
   }
-  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
+  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

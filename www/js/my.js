@@ -1,4 +1,4 @@
-/* 운동멱살 my.js: 마이 탭. 식단멱살 마이와 같은 틀이다(2026-12-19 0.4.0).
+/* 운동멱살 my.js: 마이 탭. 식단멱살 마이와 같은 틀이다(2026-12-19 0.4.0, 2026-12-22 0.5.0: 알림, 체중, 화면 색, 사용 가이드, 의견 보내기를 더했다).
  * 맨 위 캐릭터 카드와 주간 목표 카드, 그 아래 목록(아이콘 타일 + 이름 + 지금 값 + 꺾쇠). 목록을 누르면 하위 화면이나 시트가 열린다.
  * 하위 화면(화면 전체, 왼쪽 위 뒤로): 목표와 부위, 부상 모드, 루틴과 내 종목, 백업과 내보내기, 다른 앱 기록 가져오기, 노션 연결, 앱 정보.
  * 시트(아래에서 올라옴): 캐릭터, 휴식 타이머, 무게 단위, 모든 기록 지우기, 다른 앱 기록 확인.
@@ -9,7 +9,8 @@
   const S = ui.S, esc = ui.esc, ICON = ui.ICON;
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
-  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries'];
+  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries', 'weights', 'notify', 'theme', 'shareHide'];
+  const FEEDBACK_MAIL = 'ahfifa88@gmail.com';
   const INJ_WEEKS = [[1, '1주'], [2, '2주'], [4, '4주'], [6, '6주'], [8, '8주']];
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
   const NOTION_TPL_URL = 'https://minsssul.notion.site/a22e6a3263da4504b768d5a08cf7daa2';
@@ -21,10 +22,16 @@
     pri: ['var(--pri-l)', 'var(--pri-d)'], orange: ['#fff5e0', '#c47f00'], purple: ['#f0ecff', '#6b47ff'], blue: ['#e8f1ff', '#2563eb'],
     green: ['#eafaf1', '#10b26c'], pink: ['#fff0f5', '#e0457b'], gray: ['#f2f4f6', '#4e5968'], ink: ['var(--line2)', 'var(--ink)'],
   };
-  const PAGE_NAMES = ['mygoal', 'myinj', 'myrt', 'mydata', 'myimport', 'mynotion', 'myabout'];
+  const PAGE_NAMES = ['mygoal', 'myinj', 'myrt', 'mydata', 'myimport', 'mynotion', 'myabout', 'myguide'];
   for (const p of PAGE_NAMES) ui.PAGES.add(p);
 
   const lic = (ic, t) => '<span class="lic" style="background:' + TILE[t][0] + ';color:' + TILE[t][1] + '">' + ICON[ic] + '</span>';
+  // 의견 보내기: 메일 앱에 초안만 만든다(보내기는 사용자가 누를 때만). 앱이 따로 받는 정보는 없다
+  function feedbackUrl() {
+    const A = S.about || {}, ver = (A.native ? '앱 ' + (A.version || '') : '웹판') + ' ' + core.VERSION;
+    const body = '좋았던 점:\n\n불편했던 점:\n\n있었으면 하는 기능:\n\n(' + ver + ')';
+    return 'mailto:' + FEEDBACK_MAIL + '?subject=' + encodeURIComponent('[운동멱살 의견] ' + ver) + '&body=' + encodeURIComponent(body);
+  }
   // 목록 한 줄: 누르면 act(data-v) 를 부른다. sub 는 이름 아래 작은 글, val 은 오른쪽 지금 값
   function li(act, v, ic, t, label, val, sub, valOn) {
     return '<button class="li" data-act="' + act + '" data-v="' + (v || '') + '">' + lic(ic, t) + '<span class="grow">' + label + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</span><span class="lv' + (valOn ? ' on' : '') + '">' + (val ? esc(val) : '') + ICON.right + '</span></button>';
@@ -51,15 +58,21 @@
       li('myopen', 'myinj', 'aid', 'pink', '부상 모드', inj.length ? inj.map((x) => x.part).join(', ') + ' 쉬는 중' : '꺼짐', '', inj.length > 0) +
       li('myopen', 'myrest', 'clock', 'orange', '휴식 타이머', REST_NAME(P.rest)) +
       li('myopen', 'myunit', 'scale', 'green', '무게 단위', P.lb === 'kg' ? '항상 kg' : '자동') +
-      li('myopen', 'myrt', 'list', 'purple', '루틴과 내 종목', S.routines.length + S.myEx.length ? '루틴 ' + S.routines.length + '개' : '') + '</div>';
+      li('myopen', 'myrt', 'list', 'purple', '루틴과 내 종목', S.routines.length + S.myEx.length ? '루틴 ' + S.routines.length + '개' : '') +
+      li('myopen', 'mynotify', 'bell', 'orange', '알림', WM.mods.notify ? WM.mods.notify.value() : '', '', !!(S.notify && S.notify.on)) + '</div>';
     // 기록
+    const wl = S.weights.length ? S.weights[S.weights.length - 1] : null;
     h += '<div class="list">' +
+      li('bodyopen', '', 'scale', 'purple', '체중 기록', wl ? core.fmtKg(wl.kg) + 'kg' : '') +
       li('myopen', 'mydata', 'download', 'blue', '백업과 내보내기', S.lastBackup ? ui.mdLabel(S.lastBackup) + ' 백업' : '아직 안 함') +
       li('myopen', 'myimport', 'upload', 'green', '다른 앱 기록 가져오기', '') +
       (S.configured || S.devOpen ? li('myopen', 'mynotion', 'notion', 'ink', '노션 연결', S.configured ? '연결됨' : '쓰지 않음') : '') + '</div>';
     // 앱
     h += '<div class="list">' +
       li('myopen', 'mychar', 'my', 'pri', '캐릭터', look) +
+      li('myopen', 'mytheme', 'palette', 'pink', '화면 색', (ui.THEMES[S.theme] || ui.THEMES.blue).n) +
+      li('myopen', 'myguide', 'book', 'blue', '사용 가이드', '') +
+      '<a class="li" href="' + feedbackUrl() + '" data-act="myfeedback">' + lic('mail', 'green') + '<span class="grow">의견 보내기<span class="sub">메일 앱에서 초안이 열려요</span></span><span class="lv">' + ICON.right + '</span></a>' +
       '<a class="li" href="' + PRIVACY_URL + '" target="_blank" rel="noopener" data-act="myprivacy">' + lic('shield', 'gray') + '<span class="grow">개인정보 처리방침</span><span class="lv">' + ICON.right + '</span></a>' +
       li('myopen', 'myabout', 'info', 'gray', '앱 정보', S.update ? '새 버전' : core.VERSION, '', !!S.update) + '</div>';
     return h;
@@ -163,7 +176,31 @@
     return '<div class="panel">' + sheetTop('무게 단위') + '<div class="card">' + seg('lb', [['auto', '자동'], ['kg', '항상 kg']]) +
       '<p class="xs muted" style="margin:12px 0 0">자동이면 기록이 대부분 파운드 핀(80lb 등)인 머신은 lb 로 보이고, 저장은 kg 로 해요. 기록 화면 종목 카드에서 종목마다 바꿀 수도 있어요.</p></div></div>';
   }
-  const SHEET_HTML = { mychar: charSheet, myrest: restSheet, myunit: unitSheet, mygoal: goalPage, myinj: injuryPage, myrt: routinePage, mydata: dataPage, myimport: importPage, mynotion: notionPage, myabout: aboutPage };
+  // 화면 색(식단멱살 테마와 같은 방식). 나의 몸 카드, 버튼, 차트가 같이 바뀐다
+  function themeSheet() {
+    const cur = S.theme in ui.THEMES ? S.theme : 'blue';
+    let h = '<div class="panel">' + sheetTop('화면 색') + '<div class="card"><div class="themes">';
+    h += Object.entries(ui.THEMES).map(([k, t]) => '<button class="th' + (k === cur ? ' on' : '') + '" data-act="mytheme" data-v="' + k + '" aria-pressed="' + (k === cur ? 'true' : 'false') + '"><i style="background:linear-gradient(135deg,' + t.h[1] + ',' + t.pri + ')">' + (k === cur ? ICON.check : '') + '</i><span>' + esc(t.n) + '</span></button>').join('');
+    h += '</div><p class="xs muted" style="margin:12px 0 0">버튼, 나의 몸 카드, 차트 색이 같이 바뀌어요. 점수 색(빨강, 노랑, 초록)은 그대로예요.</p></div></div>';
+    return h;
+  }
+  // 사용 가이드(식단멱살 사용 가이드와 같은 자리). 처음 쓰는 사람이 5분 안에 알 것만
+  const GUIDE = [
+    ['dumbbell', 'pri', '기록하기', ['아래 가운데 + 를 눌러 종목을 고르고, 세트마다 무게와 횟수를 넣고 체크해요.', '체크하면 휴식 타이머가 돌아요. 다 하면 「끝내고 저장」을 눌러요.', '홈 부위 타일이나 자주 하는 종목을 누르면 바로 기록 화면으로 가요.']],
+    ['target', 'green', '주간 점수 100점', ['부위 볼륨 60점: 목표 부위 세트를 채운 만큼이에요.', '꾸준함 20점: 운동한 날 수예요. 유산소, 풋살만 한 날도 세요.', '성장 10점: 자주 하는 종목이 지난 4주 최고를 넘으면 받아요.', '균형 10점: 목표 밖 부위도 3세트씩 했는지 봐요.']],
+    ['my', 'purple', '캐릭터 등급', ['지난 두 주 평균 점수로 정해요. 30 말랑이, 45 보통이, 60 탄탄이, 75 근육이, 90 몸짱.', '운동한 날은 캐릭터가 펌핑되고, 4일 넘게 쉬면 흐물해져요.', '바쁜 주는 「이번 주 쉼」을 누르면 평균에서 빠져요(4주에 1번).']],
+    ['report', 'blue', '리포트', ['월요일마다 지난주 성적표가 나와요. 점수, 운동한 날, 가장 센 날, 이번 주 한 가지를 알려 줘요.', '나머지 차트는 접혀 있어요. 제목을 누르면 열려요.']],
+    ['bell', 'orange', '알림', ['마이 > 알림에서 운동하는 요일과 시각을 골라요.', '그날 이미 운동했으면 울리지 않아요. 월요일 아침에는 성적표를 알려 줘요.']],
+    ['share', 'pink', '공유', ['홈 나의 몸 카드 오른쪽 위, 리포트 성적표의 공유 버튼으로 그림을 만들어요.', '숫자 숨기기를 켜면 캐릭터만 보여요.']],
+    ['download', 'gray', '기록 지키기', ['기록은 이 폰에만 있어요. 폰을 바꾸기 전에 마이 > 백업과 내보내기에서 백업 파일을 만들어 두세요.']],
+  ];
+  function guidePage() {
+    let h = ui.pageHead('사용 가이드');
+    h += GUIDE.map(([ic, t, title, lines], i) => '<details class="card gd"' + (i === 0 ? ' open' : '') + '><summary>' + lic(ic, t) + '<b class="grow">' + esc(title) + '</b>' + ICON.down + '</summary><ul>' + lines.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></details>').join('');
+    h += '<div class="list"><a class="li" href="' + feedbackUrl() + '" data-act="myfeedback">' + lic('mail', 'green') + '<span class="grow">더 궁금한 게 있어요<span class="sub">의견 보내기로 물어보세요</span></span><span class="lv">' + ICON.right + '</span></a></div>';
+    return '<div class="panel">' + h + '</div>';
+  }
+  const SHEET_HTML = { mychar: charSheet, myrest: restSheet, myunit: unitSheet, mygoal: goalPage, myinj: injuryPage, myrt: routinePage, mydata: dataPage, myimport: importPage, mynotion: notionPage, myabout: aboutPage, mytheme: themeSheet, myguide: guidePage };
 
   // ---------- 저장과 파일 ----------
   async function saveInjuries() { await store.setSetting('injuries', S.injuries); ui.touch(); ui.render(); }
@@ -199,6 +236,7 @@
     for (const [k, v] of Object.entries(d.aliases || {})) await store.setDict('aliases', k, v);
     await ui.loadAll();
     ui.render();
+    ui.notifyLater();
     ui.toast('백업에서 운동 ' + n + '일을 불러왔어요');
   }
   // ---------- 다른 앱 기록 파일(CSV) ----------
@@ -327,6 +365,8 @@
     if (a === 'mycsvgo') { await csvImport(); return true; }
     if (a === 'mynotioncsv') { await exportNotionCsv(false); return true; }
     if (a === 'mynotioncsvall') { await exportNotionCsv(true); return true; }
+    if (a === 'mytheme') { S.theme = ds.v in ui.THEMES ? ds.v : 'blue'; await store.setSetting('theme', S.theme); ui.applyTheme(); ui.renderSheet(); ui.render(); return true; }
+    if (a === 'myfeedback') { el.setAttribute('href', feedbackUrl()); return false; }
     if (a === 'mypaste') { S.sheet = null; S.sheetBack = null; S.sheetData = null; S.mode = 'paste'; ui.goTab('rec'); return true; }
     if (a === 'mywipe') { ui.openSheet('mywipe'); return true; }
     if (a === 'mynotiontpl') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(NOTION_TPL_URL); return true; } return false; }

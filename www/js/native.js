@@ -1,5 +1,5 @@
 /* 운동멱살 native.js: 안드로이드 앱(Capacitor)에서만 쓰는 도우미. 웹판에서는 모두 그냥 넘어간다.
- * 백업 파일 저장(파일 쓰기 + 공유 창), 뒤로 가기 버튼, 바깥 주소 열기, 앱 버전(업데이트 확인용), 앱으로 돌아왔을 때 */
+ * 백업 파일 저장(파일 쓰기 + 공유 창), 공유 그림, 뒤로 가기 버튼, 바깥 주소 열기, 앱 버전(업데이트 확인용), 앱으로 돌아왔을 때 */
 (function (root) {
   const WM = root.WM = root.WM || {};
   const cap = () => root.Capacitor;
@@ -14,6 +14,14 @@
     try { await SH.share({ title: name, dialogTitle: title || '백업 파일 저장', files: [r.uri] }); } catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
     return true;
   }
+  // 공유 그림(0.5.0): data:image/png;base64 를 앱 캐시에 쓰고 공유 창을 띄운다. 플러그인이 없으면 false
+  async function shareImage(name, dataUrl) {
+    const FS = plugin('Filesystem'), SH = plugin('Share');
+    if (!FS || !SH) return false;
+    const r = await FS.writeFile({ path: name, data: String(dataUrl).replace(/^data:[^,]*,/, ''), directory: 'CACHE' });
+    try { await SH.share({ title: '운동멱살', dialogTitle: '그림 공유', files: [r.uri] }); } catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
+    return true;
+  }
   function onBack(fn) { const A = plugin('App'); if (A) A.addListener('backButton', fn); }
   function exit() { const A = plugin('App'); if (A) A.exitApp(); }
   function openUrl(u) { const B = plugin('Browser'); if (B) return B.open({ url: u }); root.open(u, '_blank', 'noopener'); return null; }
@@ -22,5 +30,5 @@
   // 앱을 다시 열었을 때(백그라운드에서 돌아옴)
   function onResume(fn) { const A = plugin('App'); if (A) A.addListener('resume', fn); }
 
-  WM.native = { isNative, saveText, onBack, exit, openUrl, appInfo, onResume };
+  WM.native = { isNative, saveText, shareImage, onBack, exit, openUrl, appInfo, onResume };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

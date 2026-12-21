@@ -1,5 +1,6 @@
 /* 운동멱살 cal.js: 캘린더 탭. 달력(월요일 시작)에 운동한 날 점, 주마다 점수 알약(누르면 점수 계산 시트),
- * 날을 누르면 그날 기록과 고치기, 더하기, 지우기. */
+ * 날을 누르면 그날 기록과 고치기, 더하기, 지우기.
+ * 0.5.0(2026-12-22): 지우기는 식단멱살처럼 바로 지우고 토스트 「되돌리기」를 둔다. 메모는 계산 줄(총 N세트, 볼륨 환산)을 빼고 보인다. */
 (function (root) {
   'use strict';
   const WM = root.WM, ui = WM.ui, core = WM.core;
@@ -30,7 +31,10 @@
       for (const e of w.exercises || []) h += '<div class="ex"><div class="nm">' + esc(e.name) + '</div><div class="small muted num">' + esc(ui.setsLine(e.sets, e.name)) + '</div></div>';
       const c = w.cardio || {};
       if (w.futsal || c.min || c.km) h += '<div class="ex"><div class="nm">' + [w.futsal ? '풋살' : '', c.min || c.km ? '유산소' : ''].filter(Boolean).join(', ') + '</div><div class="small muted num">' + esc([c.min ? c.min + '분' : '', c.km ? c.km + 'km' : '', c.steps ? core.fmtInt(c.steps) + '보' : ''].filter(Boolean).join(', ')) + '</div></div>';
-      if (w.note) h += '<div class="xs muted" style="margin-top:8px;white-space:pre-line">메모: ' + esc(w.note) + '</div>';
+      const memo = core.noteView(w.note);
+      if (memo) h += '<div class="xs muted" style="margin-top:8px;white-space:pre-line">메모: ' + esc(memo) + '</div>';
+      const sc = ui.weekOf(core.mondayOf(d));
+      if (ui.isLiftDay(w) && !sc.rest) h += '<button class="link" style="padding:8px 0 0" data-act="score" data-mon="' + core.mondayOf(d) + '">이 주 점수 ' + sc.total + '점 보기</button>';
       h += '</div><div class="btnrow" style="margin-top:12px"><button class="btn sub sm" data-act="caledit" data-date="' + d + '">고치기</button><button class="btn gray sm" data-act="caladd" data-date="' + d + '">운동 더하기</button></div>';
       if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="caldel" data-date="' + d + '">이 날 기록 지우기</button></div>';
     } else if (d <= today) {
@@ -70,9 +74,12 @@
     h += dayCardHtml(S.cal.sel);
     return h;
   }
-  function delSheetHtml() {
-    const d = S.sheetData && S.sheetData.date;
-    return '<div class="panel"><div class="top"><h1>기록 지우기</h1><button class="iconbtn" data-act="close" aria-label="닫기">' + ui.ICON.close + '</button></div><div class="card"><p class="small" style="margin-top:0">' + esc(ui.mdLabel(d)) + ' 기록을 폰에서 지워요. 되돌릴 수 없어요.</p><div class="stack"><button class="btn danger" data-act="caldelok" data-date="' + esc(d) + '">지우기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
+  // 지운 날을 되돌린다(토스트 6초 안). 노션을 쓰지 않는 폰 기록만 지울 수 있어 폰에만 다시 넣는다
+  async function undoDelete(w) {
+    if (!w || S.workouts.some((x) => x.date === w.date)) return;
+    await ui.store.put('workouts', w);
+    S.workouts.push(w); ui.sortWorkouts(); ui.touch(); ui.notifyLater();
+    S.cal.sel = w.date; ui.render(); ui.toast('되돌렸어요');
   }
   async function act(a, el, ds) {
     const R = WM.mods.rec;
@@ -84,9 +91,15 @@
       R.loadEdit(ds.date); S.mode = 'session'; ui.goTab('rec'); return true;
     }
     if (a === 'caladd') { if (R.startNew(ds.date)) { S.mode = 'session'; } ui.goTab('rec'); return true; }
-    if (a === 'caldel') { ui.openSheet('caldel', { date: ds.date }); return true; }
-    if (a === 'caldelok') { await ui.deleteWorkout(ds.date); ui.closeSheet(); ui.render(); ui.toast('지웠어요'); return true; }
+    if (a === 'caldel') {
+      const w = S.workouts.find((x) => x.date === ds.date);
+      if (!w) return true;
+      const copy = JSON.parse(JSON.stringify(w));
+      await ui.deleteWorkout(ds.date); ui.render();
+      ui.toast(ui.mdLabel(ds.date) + ' 기록을 지웠어요', 6000, { label: '되돌리기', fn: () => undoDelete(copy) });
+      return true;
+    }
     return false;
   }
-  WM.mods.cal = { html, act, sheets: { caldel: delSheetHtml } };
+  WM.mods.cal = { html, act, undoDelete };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
