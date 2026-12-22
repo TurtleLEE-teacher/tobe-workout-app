@@ -153,7 +153,7 @@ async function handleApi(request, env, url) {
       return json({ ok: true, notion: ok, ai: !!env.CLAUDE_API_KEY });
     }
     if (path === '/api/goals' && request.method === 'GET') {
-      return json({ ok: true, goals: await nt.goals(env, getMap(env)) });
+      return json({ ok: true, ...(await nt.goalInfo(env, getMap(env))) }); // goals: 이름 목록, plan: 요일 계획 줄(표에 요일이 있을 때)
     }
     if (path === '/api/records' && request.method === 'GET') {
       const map = getMap(env);

@@ -11,11 +11,36 @@
       "date": "Workout date",
       "status": "Status",
       "main": [
-        { "name": "Main 1", "kg": "Main 1 kg", "sets": "Main 1 sets", "reps": "Main 1 reps" },
-        { "name": "Main 2", "kg": "Main 2 kg", "sets": "Main 2 sets", "reps": "Main 2 reps" },
-        { "name": "Main 3", "kg": "Main 3 kg", "sets": "Main 3 sets", "reps": "Main 3 reps" },
-        { "name": "Main 4", "kg": "Main 4 kg", "sets": "Main 4 sets", "reps": "Main 4 reps" },
-        { "name": "Main 5", "kg": "Main 5 kg", "sets": "Main 5 sets", "reps": "Main 5 reps" }
+        {
+          "name": "Main 1",
+          "kg": "Main 1 kg",
+          "sets": "Main 1 sets",
+          "reps": "Main 1 reps"
+        },
+        {
+          "name": "Main 2",
+          "kg": "Main 2 kg",
+          "sets": "Main 2 sets",
+          "reps": "Main 2 reps"
+        },
+        {
+          "name": "Main 3",
+          "kg": "Main 3 kg",
+          "sets": "Main 3 sets",
+          "reps": "Main 3 reps"
+        },
+        {
+          "name": "Main 4",
+          "kg": "Main 4 kg",
+          "sets": "Main 4 sets",
+          "reps": "Main 4 reps"
+        },
+        {
+          "name": "Main 5",
+          "kg": "Main 5 kg",
+          "sets": "Main 5 sets",
+          "reps": "Main 5 reps"
+        }
       ],
       "parts": "Parts",
       "types": "Types",
@@ -34,9 +59,15 @@
       "reps": "Target reps",
       "date": "Set date",
       "session": "Session",
-      "memo": "Memo"
+      "memo": "Memo",
+      "day": "Days",
+      "order": "Order",
+      "lo": "Reps low",
+      "hi": "Reps high"
     },
-    "daily": { "date": "Day" }
+    "daily": {
+      "date": "Day"
+    }
   },
   "types": {
     "main": "select",
@@ -50,6 +81,20 @@
     "titlePrefix": "WO ",
     "done": "Done",
     "unit": "volume",
-    "unassigned": "Unassigned"
+    "unassigned": "Unassigned",
+    "plan": {
+      "cardio": [
+        "Futsal"
+      ],
+      "alt": [
+        "Bodyweight"
+      ],
+      "opt": [
+        "Upper C"
+      ],
+      "optDays": [
+        "토"
+      ]
+    }
   }
 }
