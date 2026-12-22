@@ -513,3 +513,11 @@ details.gd li + li { margin-top: 4px; }
 /* 되돌리기 토스트 */
 .toast { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .toast-act { flex: none; padding: 4px 12px; border-radius: 999px; background: rgba(255, 255, 255, .16); color: #ffd84d; font-size: 13px; font-weight: 800; }
+/* 노션으로 연결 (0.8.0) */
+.nl-h { display: flex; align-items: center; gap: 12px; font-size: 17px; }
+.nl-h .spin { margin-right: 0; color: var(--pri); }
+.nl p { margin: 12px 0 16px; }
+.nl-s { list-style: none; counter-reset: nl; margin: 16px 0 20px; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.nl-s li { counter-increment: nl; display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--ink2); }
+.nl-s li::before { content: counter(nl); flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--pri-l); color: var(--pri-d); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.nl a { color: inherit; }
