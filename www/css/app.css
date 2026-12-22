@@ -29,6 +29,16 @@ input, select, textarea { outline: none; }
 .top h1 { margin: 0; font-size: 20px; font-weight: 800; }
 .iconbtn { width: 44px; height: 44px; border-radius: var(--r2); display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
 .iconbtn:active { background: var(--line2); }
+/* 홈 노션 버튼(0.6.0): 마지막으로 맞춘 시각, 도는 중, 실패 빨간 점. 보이는 높이 36, 누르는 높이 44 */
+.topr { display: flex; align-items: center; gap: 4px; }
+.nsync { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border-radius: 999px; background: var(--card); box-shadow: var(--sh); color: var(--ink2); font-size: 13px; font-weight: 700; }
+.nsync::before { content: ''; position: absolute; inset: -4px 0; }
+.nsync:active { background: var(--line2); }
+.nsync .ico { width: 16px; height: 16px; }
+.nsync.busy .ico { animation: nspin .8s linear infinite; }
+.nsync.err::after { content: ''; position: absolute; top: 0; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+@keyframes nspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .nsync.busy .ico { animation: none; } }
 .ico { width: 22px; height: 22px; flex: none; }
 
 /* 버튼 */
