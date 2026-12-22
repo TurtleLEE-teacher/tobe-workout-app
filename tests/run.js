@@ -124,6 +124,7 @@ test('partOf: 헬스 코치 순서와 팔, 사전, 기타', () => {
   assert.equal(p('바벨 컬'), '팔');
   assert.equal(p('케이블 푸시다운'), '팔');
   assert.equal(p('오버헤드 트라이셉 익스텐션'), '팔');
+  eq(['풀 업', '친 업', '푸쉬 업', '페이스 풀', '데드 버그', 'T 바 로우', '체스트 서포티드 인클라인 로우 (덤벨)', '시티드 인클라인 컬 (덤벨)', '트라이셉스 딥스', '업라이트 로우 (바벨)'].map((x) => p(x)), ['등', '등', '가슴', '후면어깨', '복근', '등', '등', '팔', '팔', '어깨']); // 0.6.0 헤비 표기
   assert.equal(p('오버헤드 프레스'), '기타');
   assert.equal(p('오버헤드 프레스', { '오버헤드 프레스': '어깨' }), '어깨');
   assert.equal(p('바벨 컬', { '바벨 컬': '등' }), '등'); // 디렉터가 고른 부위가 맨 먼저
@@ -306,9 +307,11 @@ test('exdb.fromEnglish: 다른 앱 영어 이름을 사전 이름으로', () => 
   eq(f('Romanian Deadlift (Barbell)'), '루마니안 데드리프트 (바벨)');
   eq(f('Lat Pulldown (Cable)'), '랫 풀다운 (케이블)');
   eq(f('Rear Delt Reverse Fly (Machine)'), '리버스 펙덱 플라이 (머신)');
-  eq(f('Pull Up'), '턱걸이');
+  eq(f('Pull Up'), '풀 업');
   eq(f('벤치 프레스 (바벨)'), null);
-  eq(f('Zercher Good Morning'), '굿모닝 (바벨)');
+  eq(f('Zercher Good Morning'), '굿 모닝 (바벨)');
+  // 0.6.0: 헤비 영어 이름과 똑같으면 정확히 그 종목
+  eq([f('Iso-Lateral Low Row'), f('Iso-Lateral Row (Machine)'), f('Pull Up (Assisted)'), f('Seated Shoulder Press (Machine)'), f('Triceps Rope Pushdown')], ['아이소 레터럴 로우 로우', '아이소 레터럴 로우 (머신)', '풀 업 (어시스트)', '시티드 숄더 프레스 (머신)', '로프 푸쉬 다운']);
   eq(f('Turkish Get Up'), null);
 });
 test('detailText 와 parseDetail 왕복', () => {
@@ -358,8 +361,14 @@ test('exdb.canon: 여러 이름을 사전 이름 하나로', () => {
   assert.equal(canon('렛풀다운(케이블)'), '랫 풀다운 (케이블)');
   assert.equal(canon('Lat Pulldown (Cable)'), '랫 풀다운 (케이블)');
   assert.equal(canon('벤치프레스(바벨)'), '벤치 프레스 (바벨)');
-  assert.equal(canon('ISO Lateral Low Row'), '아이소 래터럴 로우 (머신)');
-  assert.equal(canon('숄더머신(머신)'), '숄더 프레스 (머신)');
+  assert.equal(canon('ISO Lateral Low Row'), '아이소 레터럴 로우 (머신)');
+  assert.equal(canon('숄더머신(머신)'), '시티드 숄더 프레스 (머신)');
+  // 0.6.0: 0.5.0 까지 쓰던 이름과 흔히 부르는 이름이 모두 헤비 이름 하나로
+  const ex6 = require(path.join(root, 'www', 'js', 'exdb.js'));
+  eq(ex6.OLD.filter(([o, n]) => canon(o) !== n), []);
+  eq(['턱걸이', '풀업', '딥스', '99. 암풀다운', 'T바 로우', '페이스풀', '데드버그', '숄더 프레스 (머신)', '시티드 케이블 로우(V그립)'].map(canon), ['풀 업', '풀 업', '체스트 딥스', '스트레이트 암 풀다운 (케이블)', 'T 바 로우', '페이스 풀', '데드 버그', '시티드 숄더 프레스 (머신)', '시티드 케이블 로우 - V 그립 (케이블)']);
+  const ks = ex6.LIST.map((e) => core.exKey(e.n));
+  eq(ks.filter((k, i) => ks.indexOf(k) !== i), []); // 지난번 값, 최고 기록이 다른 종목과 섞이지 않는다
   assert.equal(canon('처음 보는 운동'), '처음 보는 운동');
 });
 test('파운드 머신: 36.4kg 는 80lb, 원판 무게는 파운드가 아니다', () => {
@@ -1014,6 +1023,7 @@ test('exdb: 찾기(한글, 영어, 띄어쓰기)', () => {
   assert.ok(exdb.search('벤치').some((e) => e.n === '벤치 프레스 (바벨)'));
   assert.ok(exdb.search('lat pull').some((e) => e.n === '랫 풀다운 (케이블)'));
   assert.ok(exdb.search('랫풀다운').length >= 2);
+  for (const [q, n] of [['턱걸이', '풀 업'], ['푸시업', '푸쉬 업'], ['암풀다운', '스트레이트 암 풀다운 (케이블)'], ['pull up', '풀 업'], ['딥스', '체스트 딥스'], ['숄더머신', '시티드 숄더 프레스 (머신)']]) assert.ok(exdb.search(q).some((e) => e.n === n), q);
   assert.equal(exdb.find('벤치프레스(바벨)').n, '벤치 프레스 (바벨)');
 });
 const W2 = (date, exs, extra) => ({ date, exercises: exs.map(([name, sets]) => ({ name, sets: sets.map(([kg, reps, type]) => ({ kg, reps, sec: null, km: null, type: type || 'n' })) })), ...(extra || {}) });
@@ -1201,7 +1211,7 @@ test('native: 웹판에서는 공유 그림도 false', async () => {
 });
 test('처리방침: 체중, 알림, 공유 그림, 의견 메일을 적고 서버로 보내지 않는다고 밝힌다', () => {
   const p = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', 'v1.4', 'Version 1.4']) assert.ok(p.includes(w), w);
+  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', 'v1.5', 'Version 1.5', '연결 키가 없으면', 'Without a key']) assert.ok(p.includes(w) || (w === '연결 키가 없으면' && p.includes('키가 없으면 앱은')), w);
 });
 
 // ============ 실행 ============
