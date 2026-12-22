@@ -87,8 +87,10 @@
   };
   function hasValue(s) { return [s.kg, s.reps, s.sec, s.km, s.min].some((v) => String(v || '').trim() !== ''); }
   // 비어 있는 입력은 지난번 값으로 채운다(체크할 때)
+  // 계획에서 시작한 종목(e.tg)은 지난번이 아니라 계획 무게와 횟수로 채운다
+  const guide = (e, si, prev) => (e.tg && e.sets[si].type !== 'w' ? { kg: e.tg.kg, reps: e.tg.reps } : prev && prev.sets[si]);
   function fillFromPrev(e, si, prev) {
-    const s = e.sets[si], p = prev && prev.sets[si];
+    const s = e.sets[si], p = guide(e, si, prev);
     if (!p) return;
     if (e.m === 'w' || e.m === 'b') { if (s.kg === '' && p.kg > 0) s.kg = String(disp(e, p.kg)); if (s.reps === '' && p.reps > 0) s.reps = String(p.reps); }
     else if (e.m === 't') { if (s.sec === '' && p.sec > 0) s.sec = String(p.sec); }
@@ -193,11 +195,11 @@
 
   // ---------- 그리기 ----------
   function setRowHtml(e, ei, s, si, prev, act) {
-    const p = prev && prev.sets[si];
+    const p0 = prev && prev.sets[si], p = guide(e, si, prev);
     const ph = (v) => (v > 0 ? ' placeholder="' + esc(String(v)) + '"' : '');
     let h = '<tr class="' + (s.done ? 'done' : '') + (si === act ? ' act' : '') + '" data-row="' + ei + '-' + si + '">';
     h += '<td class="n"><button class="sn' + (s.type === 'w' ? ' w' : '') + '" data-act="rsw" data-ei="' + ei + '" data-si="' + si + '" aria-label="워밍업 표시">' + (s.type === 'w' ? 'W' : si + 1 - e.sets.slice(0, si).filter((x) => x.type === 'w').length) + '</button></td>';
-    if (e.m !== 'c') h += '<td class="pv num">' + esc(prevText(e.m, p, e) || '-') + '</td>';
+    if (e.m !== 'c') h += '<td class="pv num">' + esc(prevText(e.m, p0, e) || '-') + '</td>';
     const inp = (f, mode, label, phv) => '<td><input class="inp num" inputmode="' + mode + '" data-rs="' + f + '" data-ei="' + ei + '" data-si="' + si + '" value="' + esc(s[f]) + '"' + phv + ' aria-label="' + label + '"></td>';
     if (e.m === 'w') h += inp('kg', 'decimal', '무게(' + uName(e) + ')', ph(p && p.kg > 0 ? disp(e, p.kg) : 0)) + inp('reps', 'numeric', '횟수', ph(p && p.reps));
     else if (e.m === 'b') h += inp('kg', 'decimal', '더한 무게(kg)', p && p.kg > 0 ? ph(p.kg) : ' placeholder="맨몸"') + inp('reps', 'numeric', '횟수', ph(p && p.reps));
@@ -222,9 +224,13 @@
     const d = S.rec.date || core.todayKST();
     return (S.injuries || []).filter((x) => x && (!x.from || x.from <= d) && (!x.to || x.to >= d)).map((x) => x.part);
   }
+  function targetOf(e) {
+    if (e.tg) return { kind: 'plan', kg: e.tg.kg, reps: e.tg.reps, text: (e.tg.kg > 0 ? (isLb(e) ? core.toLb(e.tg.kg) + 'lb' : core.fmtKg(e.tg.kg) + 'kg') : '맨몸') + ' ' + e.tg.reps + '회, ' + e.sets.length + '세트', why: '이번 주 계획이에요. 체크만 하면 이대로 들어가요' };
+    return core.nextTarget(e.name, sessionsOf(e.name), e.u);
+  }
   function nextHtml(e, ei) {
     if (e.m !== 'w' && e.m !== 'b') return '';
-    const nt = core.nextTarget(e.name, sessionsOf(e.name), e.u);
+    const nt = targetOf(e);
     if (!nt) return '';
     const done = e.sets.every((s) => s.done);
     if (done && S.rec.ai) return ''; // 이미 한 운동을 글로 넣은 것이면 목표를 보일 까닭이 없다
@@ -493,6 +499,7 @@
       if (!P.sel.includes(name)) P.sel.push(name);
       P.q = ''; P.tab = '내 종목'; ui.renderSheet(); ui.toast('내 종목에 넣었어요'); return true;
     }
+    if (a === 'pkadd' && S.pick.plan) { WM.mods.plan.addPicked(S.pick.sel); S.pick = { ...S.pick, sel: [], plan: false }; ui.closeSheet(); ui.render(); return true; } // 요일 계획에 종목 더하기
     if (a === 'pkadd') { for (const n of S.pick.sel) addEx(n); S.pick.sel = []; S.sheet = null; saveDraft(); rerender(); return true; }
     if (a === 'rxdel') { R.exs.splice(ei, 1); R.act = {}; saveDraft(); rerender(); return true; }
     if (a === 'rsadd') {
@@ -533,7 +540,7 @@
       saveDraft(); rerender(); ui.toast(e.name + ': 이제 ' + to + ' 로 보여요'); return true;
     }
     if (a === 'rnext') {
-      const e = R.exs[ei], nt = core.nextTarget(e.name, sessionsOf(e.name), e.u);
+      const e = R.exs[ei], nt = targetOf(e);
       if (!nt) return true;
       let n = 0;
       for (const s of e.sets) {
@@ -643,10 +650,25 @@
     ui.toast('루틴 「' + r.name + '」 불러왔어요');
   }
 
+  // 요일 계획의 하루를 불러온다. list: [{ name, n, tg: { kg, reps } }]. 세트는 비워 두고 계획 값을 흐린 글씨로 깐다
+  function startPlan(list, title) {
+    if (!readyToday()) { ui.goTab('rec'); return; }
+    let n = 0;
+    for (const x of list) {
+      if (S.rec.exs.some((e) => e.name === x.name)) continue;
+      addEx(x.name, x.n); n++;
+      const e = S.rec.exs[S.rec.exs.length - 1];
+      for (const s of e.sets) s.type = 'n';
+      if (x.tg && x.tg.reps > 0 && (e.m === 'w' || e.m === 'b')) e.tg = { kg: x.tg.kg || 0, reps: x.tg.reps };
+    }
+    saveDraft(); ui.goTab('rec'); renderTimer();
+    ui.toast(n ? title + ' 계획 ' + n + '종목을 불러왔어요. 하는 대로 체크해요' : '이미 불러온 계획이에요');
+  }
+
   async function init() {
     const d = await store.getSetting('recDraft', null);
     if (d && Array.isArray(d.exs)) { S.rec = { ...blank(), ...d, act: {} }; for (const e of S.rec.exs) e.name = ui.canonName(e.name); } // 이름을 바꾸기 전에 적던 기록도 새 이름으로
     renderTimer();
   }
-  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, fill, names, known, lastKg, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
+  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, startPlan, fill, names, known, lastKg, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

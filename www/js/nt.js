@@ -91,9 +91,9 @@
       const r = await notion(env, 'POST', '/databases/' + map.dbs.daily + '/query', { filter: { property: map.props.daily.date, date: { equals: date } }, page_size: 1 });
       return (r.results || [])[0] || null;
     }
-    async function goalIndex(env, map) {
+    async function goalIndex(env, map, rowsIn) {
       if (!map.dbs.goals) return null; // 목표 표가 없는 사용자 표
-      const rows = await queryAll(env, map.dbs.goals, {});
+      const rows = rowsIn || await queryAll(env, map.dbs.goals, {});
       const idx = new Map();
       for (const p of rows) {
         const name = readProp((p.properties || {})[map.props.goals.title]);
@@ -272,6 +272,28 @@
 
     // ---------- 부르는 쪽이 쓰는 것 ----------
     async function goals(env, map) { const idx = await goalIndex(env, map); return idx ? [...idx.keys()] : []; }
+    // 목표 이름과 함께 요일 계획 줄도 준다. 요일 속성(props.goals.day)을 적지 않은 표면 계획은 null
+    // values.plan: { cardio: [유산소 세션], alt: [유산소를 못 가면 하는 세션], opt: [빠져도 되는 세션], optDays: [빠져도 되는 유산소 요일] }
+    const DOW_KO = { '일': 0, '월': 1, '화': 2, '수': 3, '목': 4, '금': 5, '토': 6 };
+    function planRows(map, rows) {
+      const g = map.props.goals, cfg = (map.values && map.values.plan) || {}, has = (k, v) => (cfg[k] || []).includes(v);
+      if (!g.day || !g.session) return null;
+      const out = [];
+      for (const p of rows) {
+        const pr = p.properties || {}, s = readProp(pr[g.session]), n = readProp(pr[g.title]);
+        const d = asList(readProp(pr[g.day])).map((x) => DOW_KO[x]).filter((x) => x !== undefined);
+        if (!s || !n || !d.length) continue;
+        const kg = readProp(pr[g.unit]) === map.values.unit ? numOrNull(readProp(pr[g.weight])) : null; // 횟수만 세는 종목의 무게 1 은 무게가 아니다
+        out.push({ s, n, d, k: has('cardio', s) ? 'cardio' : has('alt', s) ? 'alt' : 'lift', opt: has('opt', s), optd: has('cardio', s) ? (cfg.optDays || []).map((x) => DOW_KO[x]) : [],
+          o: numOrNull(readProp(pr[g.order])), kg, st: numOrNull(readProp(pr[g.sets])), r: numOrNull(readProp(pr[g.reps])), lo: numOrNull(readProp(pr[g.lo])), hi: numOrNull(readProp(pr[g.hi])) });
+      }
+      return out;
+    }
+    async function goalInfo(env, map) {
+      if (!map.dbs.goals) return { goals: [], plan: null };
+      const rows = await queryAll(env, map.dbs.goals, {});
+      return { goals: [...(await goalIndex(env, map, rows)).keys()], plan: planRows(map, rows) };
+    }
     // 같은 날 행이 둘 이상이면 하나로 합친다(헬스장 + 풋살, 완료 + 휴식). 폰은 하루 1개만 두기 때문이다
     async function records(env, map, from, to) {
       const rows = await queryAll(env, map.dbs.workouts, dayFilter(map, from, to));
@@ -285,7 +307,7 @@
     }
     async function restore(env, ids) { for (const id of ids || []) await notion(env, 'PATCH', '/pages/' + id, { archived: false }); }
 
-    return { queryAll, rowToRecord, goals, records, save: handleSave, remove, restore };
+    return { queryAll, rowToRecord, goals, goalInfo, records, save: handleSave, remove, restore };
   }
 
   // ---------- 사용자 표 알아보기 (노션 템플릿 「운동 기록」 기준) ----------

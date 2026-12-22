@@ -595,10 +595,11 @@
   }
   // sessions: 이 종목의 지난 기록(최근 순) [{ date, sets }]. unit: 'kg' | 'lb'
   // 돌려주는 것: { kind: up|reps|deload|bw, kg, reps, lo, hi, text, why } 또는 null
-  function nextTarget(name, sessions, unit) {
+  // range: 계획에 적힌 횟수 범위 [하한, 상한]. 없으면 종목으로 정한다
+  function nextTarget(name, sessions, unit, range) {
     const last = (sessions || [])[0];
     if (!last || !last.sets || !last.sets.length) return null;
-    const [lo, hi] = repRange(name);
+    const [lo, hi] = range && range[0] > 0 && range[1] >= range[0] ? range : repRange(name);
     const ww = workWeight(last.sets);
     if (!ww.sets.length) return null;
     const reps = ww.sets.map(repsOf);
@@ -1159,7 +1160,7 @@
   //  꾸준함: min(1, 운동한 날 / 목표 일수) x 20. 유산소, 풋살만 한 날도 운동한 날이다
   //  성장: 어느 종목이든 추정 1RM 이 지난 4주 최고를 넘으면 10, 맨몸 최다 횟수만 늘면 5
   //  균형: 목표가 아닌 부위 중 3세트 이상 한 부위 비율 x 10 (목표가 6부위 전부면 10)
-  // 몸 등급은 지난 두 주(쉼 주 빼고) 평균: 30 말랑이, 45 보통이, 60 탄탄이, 75 근육이, 90 몸짱
+  // 캐릭터 그림 6단계는 지난 두 주(쉼 주 빼고) 평균으로 정한다: 30, 45, 60, 75, 90. 단계 이름은 화면에 쓰지 않는다(0.9.0)
   const SIX = ['하체', '가슴', '등', '어깨', '팔', '복근'];
   const LV_CUT = [0, 30, 45, 60, 75, 90];
   const SCORE_GOAL = { parts: ['하체', '가슴', '등'], sets: 10, days: 3 };
@@ -1378,7 +1379,7 @@
     return { monday, sunday, n: act.length, liftDays, days: w.days, goalDays: w.goalDays, total: w.total, delta, sets, vol: Math.round(vol), best, prs: w.prs, repPrs: w.repPrs, weak, line, todo, score: w };
   }
   // 폰 알림 계획(앞으로 7일). 식단멱살 buildNotifs 와 같은 생각: 매번 다시 계산해 통째로 다시 예약한다
-  // cfg: { on, days:[요일 번호], time:'19:00', weekly, idle }, ctx: { today, now:'HH:MM', trained:[날짜], lastActive, weekly:{title, body} }
+  // cfg: { on, byPlan, days:[요일 번호], time:'19:00', weekly, idle }, ctx: { today, now:'HH:MM', trained:[날짜], lastActive, weekly:{title, body}, plan:{ 날짜: {title, body} } }
   const NOTIF_ID = { remind: 8100, idle: 8200, weekly: 8300 };
   function buildNotifs(cfg, ctx) {
     if (!cfg || !cfg.on || !ctx || !ctx.today) return [];
@@ -1398,8 +1399,9 @@
     }
     for (let i = 0; i < 7; i++) {
       const d = addDays(today, i);
-      if (!(cfg.days || []).includes(dowNum(d)) || trained.has(d) || d === idleDate || !future(d, time)) continue;
-      out.push({ id: NOTIF_ID.remind + i, kind: 'remind', date: d, time, title: '오늘은 운동하는 날이에요', body: '세트를 채우면 이번 주 점수가 올라요' });
+      const p = ctx.plan && cfg.byPlan !== false ? ctx.plan[d] : null; // 계획이 있으면 요일 대신 계획한 날에 그날 할 것을 알린다
+      if (!(ctx.plan && cfg.byPlan !== false ? p : (cfg.days || []).includes(dowNum(d))) || trained.has(d) || d === idleDate || !future(d, time)) continue;
+      out.push({ id: NOTIF_ID.remind + i, kind: 'remind', date: d, time, title: p ? p.title : '오늘은 운동하는 날이에요', body: p ? p.body : '세트를 채우면 이번 주 계획이 채워져요' });
     }
     if (cfg.weekly !== false) {
       for (let i = 0; i < 8; i++) {
@@ -1413,6 +1415,255 @@
     return out.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
   }
 
+  // ---------- 14. 요일 계획과 실적 (0.9.0, 2026-12-22 디렉터 「계획을 먼저 월화수목금토일로, 실적이 나오면 맞춰 준다」) ----------
+  // 계획: { v, src, at, days: { 요일(0 일 ~ 6 토): { k: 'lift' | 'cardio', t, fut, opt, alt, x: [{ n, p, s, kg, r, lo, hi }] } } }. 없는 요일은 쉬는 날
+  //   src: goals(노션 운동 목표 표), auto(지난 기록), tpl(처음 쓰는 사람 기본), my(직접 고침). opt: 빠져도 밀린 것으로 세지 않는다
+  // 그 주만의 사정(wk): { days: 그 주 계획 사본, own: { 요일: 바꾼 하루 | null(쉼) }, mv: { 요일: 옮긴 요일 }, skip: [요일], at: 계획을 만든 날 }
+  const WEEK = [1, 2, 3, 4, 5, 6, 0];
+  const p6 = (p) => (p === '후면어깨' ? '어깨' : p);
+  const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
+  const hasCardio = (w) => { const c = w.cardio || {}; return !!w.futsal || +c.min > 0 || +c.km > 0 || +c.sec > 0 || (w.exercises || []).some((e) => isCardioExercise(e.name, e.sets)); };
+  // 하루 이름: 세트가 절반 넘는 부위. 섞여 있으면 상체, 전신, 선택하는 날이면 보강
+  function dayTitle(d, userDict) {
+    if (!d) return '쉼';
+    if (d.k === 'cardio') return d.t || (d.fut ? '풋살' : '유산소');
+    const g = {};
+    for (const e of d.x || []) { const p = p6(e.p || partOf(e.n, userDict)); g[p] = (g[p] || 0) + (+e.s || 0); }
+    const ks = Object.keys(g).sort((a, b) => g[b] - g[a]), n = sum(ks, (k) => g[k]);
+    if (!ks.length) return '운동';
+    if (ks.length === 1 || g[ks[0]] > n / 2) return ks[0];
+    return d.opt ? '보강' : g['하체'] ? '전신' : '상체';
+  }
+  function planDays(plan, wk) {
+    const base = (wk && wk.days) || (plan && plan.days) || {}, own = (wk && wk.own) || {}, out = {};
+    for (const d of WEEK) {
+      const v = Object.prototype.hasOwnProperty.call(own, d) ? own[d] : base[d];
+      if (v && (v.k === 'cardio' || (v.x || []).length)) out[d] = v;
+    }
+    return out;
+  }
+  // 실적에서 보여 줄 세트 하나: 가장 무거운 세트(같으면 횟수가 많은 쪽)
+  function topSet(sets) {
+    let b = null;
+    for (const s of sets || []) if (repsOf(s) > 0 && (!b || kgOf(s) > kgOf(b) || (kgOf(s) === kgOf(b) && repsOf(s) > repsOf(b)))) b = s;
+    return b ? { kg: kgOf(b), reps: repsOf(b) } : null;
+  }
+  // 한 주의 계획과 실적을 맞춘다. 세트는 본세트(weekGauge 와 같은 셈)로 센다.
+  //   1) 그날 계획한 세션부터 채운다: 같은 종목 → 기구만 다른 종목 → 같은 부위의 다른 종목
+  //   2) 남은 세트는 앞서 밀린 세션을 채운다
+  //   3) 앞으로 할 세션은 절반 넘게 했을 때만 당겨서 한 것으로 본다(가슴을 조금 더 했다고 금요일 계획이 채워지지 않게)
+  // opt: { userDict, injuries, rest }
+  function planWeek(plan, wk, workouts, monday, today, opt) {
+    opt = opt || {}; wk = wk || {};
+    const days = planDays(plan, wk), mv = wk.mv || {}, skip = new Set((wk.skip || []).map(Number));
+    const dict = opt.userDict, sunday = addDays(monday, 6), dateOf = (d) => addDays(monday, (d + 6) % 7);
+    const hurtOn = (p, d) => (opt.injuries || []).some((x) => x && x.part === p && (!x.from || x.from <= d) && (!x.to || x.to >= d));
+    const ses = WEEK.filter((d) => days[d]).map((id) => {
+      const d = days[id], to = mv[id] === undefined ? id : +mv[id], date = dateOf(to);
+      const x = d.k === 'lift' ? (d.x || []).map((e) => {
+        const p = e.p || partOf(e.n, dict), g = p6(p);
+        return { ...e, p, g, s: +e.s || 0, key: exKey(e.n), base: nz(e.n), hurt: hurtOn(g, date), d: 0, by: [], same: false, top: null };
+      }) : [];
+      const on = x.filter((e) => !e.hurt);
+      return { id, dow: to, date, at: date, moved: to !== id, k: d.k, fut: !!d.fut, opt: !!d.opt, alt: d.alt || null, t: dayTitle(d, dict), x, on, p: sum(on, (e) => e.s), d: 0, doneDate: '', skip: skip.has(id) };
+    });
+    const recs = (workouts || []).filter((w) => w && w.date >= monday && w.date <= sunday).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+    const byDate = {};
+    for (const w of recs) {
+      const pool = [];
+      for (const [name, sets] of mergeByName(w.exercises)) {
+        if (isCardioExercise(name, sets)) continue;
+        const n = workSets(sets);
+        if (n > 0) pool.push({ name, key: exKey(name), base: nz(name), g: p6(partOf(name, dict)), n, sets });
+      }
+      const total = sum(pool, (q) => q.n);
+      const SAME = [(e, q) => e.key === q.key, (e, q) => e.base === q.base, (e, q) => e.g === q.g && q.g !== '기타'];
+      const take = (s) => {
+        let got = 0;
+        SAME.forEach((ok, lv) => { for (const e of s.on) for (const q of pool) {
+          const k = q.n > 0 && ok(e, q) ? Math.min(e.s - e.d, q.n) : 0;
+          if (k <= 0) continue;
+          e.d += k; q.n -= k; got += k;
+          if (!e.by.includes(q.name)) e.by.push(q.name);
+          if (!e.top) { e.top = topSet(q.sets); e.same = lv < 2; }
+        } });
+        if (got) { s.d += got; s.doneDate = s.doneDate || w.date; }
+      };
+      const cover = (s) => {
+        const have = {}; for (const q of pool) have[q.g] = (have[q.g] || 0) + q.n;
+        let c = 0; for (const e of s.on) { const k = Math.min(e.s - e.d, have[e.g] || 0); have[e.g] -= k; c += k; }
+        return s.p ? c / s.p : 0;
+      };
+      const lifts = ses.filter((s) => s.k === 'lift' && s.p > 0);
+      for (const s of lifts) if (s.date === w.date && !s.skip) take(s);
+      for (const s of lifts) if (s.date < w.date && !s.skip && s.d < s.p) take(s);
+      for (const a of lifts.filter((s) => (s.date > w.date || s.skip) && !s.d).map((s) => ({ s, c: cover(s) })).sort((x, y) => y.c - x.c)) if (cover(a.s) >= 0.5) { take(a.s); a.s.skip = false; }
+      // 유산소, 풋살: 그날 것부터, 없으면 이번 주 아직 안 한 것
+      const cardio = hasCardio(w), okc = (s) => s.k === 'cardio' && !s.d && (s.fut ? !!w.futsal : cardio);
+      const c1 = ses.find((s) => okc(s) && s.date === w.date) || ses.find((s) => okc(s));
+      if (c1) { c1.d = 1; c1.doneDate = w.date; c1.skip = false; }
+      // 풋살을 못 가면 하는 맨몸 운동(alt)
+      const c2 = !w.futsal && ses.find((s) => s.k === 'cardio' && !s.d && s.alt && s.date === w.date);
+      if (c2 && pool.some((q) => q.n > 0 && c2.alt.some((e) => exKey(e.n) === q.key))) { c2.d = 1; c2.doneDate = w.date; c2.byAlt = true; }
+      byDate[w.date] = { w, sets: total, extra: sum(pool, (q) => q.n), cardio };
+    }
+    for (const s of ses) {
+      s.pct = s.k === 'cardio' ? (s.d ? 1 : 0) : s.p ? s.d / s.p : 0;
+      if (s.doneDate && s.pct >= 0.5) s.at = s.doneDate; // 다른 날 했으면 그날로 옮겨 보인다
+      const past = s.date < today;
+      s.st = s.skip ? 'skip' : s.k === 'lift' && !s.on.length ? 'hurt' : s.pct >= 0.8 ? 'good' : s.pct >= 0.5 ? 'mid' : s.pct > 0 ? 'low'
+        : wk.at && s.date < wk.at ? 'none' : past ? (s.opt ? 'off' : 'miss') : s.date === today ? 'today' : 'plan';
+      s.owe = past && !s.opt && !opt.rest && (s.st === 'miss' || s.st === 'low');
+    }
+    const live = ses.filter((s) => !['skip', 'hurt', 'none'].includes(s.st)), req = live.filter((s) => !s.opt);
+    const lift = req.filter((s) => s.k === 'lift');
+    const parts = {};
+    for (const s of live) for (const e of s.on) { const o = parts[e.g] || (parts[e.g] = { p: 0, opt: 0, owe: 0 }); if (s.opt) o.opt += e.s; else o.p += e.s; if (s.owe) o.owe += e.s - e.d; } // p 는 꼭 할 세트(주간 계획 합과 같다), opt 는 빠져도 되는 세트
+    const P = sum(lift, (s) => s.p), D = sum(lift, (s) => s.d), n = req.filter((s) => s.pct >= 0.5).length;
+    const rank = (s) => (s.opt ? 2 : 0) + (s.k === 'lift' ? 0 : 1);
+    return {
+      monday, sunday, today, rest: !!opt.rest, ses, parts, p: P, d: D, left: Math.max(0, P - D), n, need: req.length,
+      rate: P ? D / P : req.length ? n / req.length : 0, plus: sum(live.filter((s) => s.opt && s.k === 'lift'), (s) => s.d), extra: sum(Object.values(byDate), (x) => x.extra),
+      owe: ses.filter((s) => s.owe),
+      days: WEEK.map((dow) => { const date = dateOf(dow), r = byDate[date] || null; return { date, dow, ses: ses.filter((s) => s.at === date).sort((a, b) => rank(a) - rank(b)), rec: r ? r.w : null, sets: r ? r.sets : 0, extra: r ? r.extra : 0, cardio: !!(r && r.cardio) }; }),
+    };
+  }
+  // 이 세션을 옮길 수 있는 날. bad 0: 좋음, 1: 조건부, 2: 권하지 않음, 3: 이미 다른 것이 있음. 저절로 권하는 것은 0, 1 뿐이다
+  //   하체는 풋살 앞뒤 날에 두지 않고, 원래 쉬는 일요일은 권하지 않는다(헬스 코치 다시 배치 규칙과 같다)
+  function planMoves(v, id) {
+    const s = v.ses.find((x) => x.id === id);
+    if (!s) return [];
+    const others = v.ses.filter((x) => x !== s && !['skip', 'hurt', 'none'].includes(x.st));
+    const at = (d, f) => others.filter((x) => x.at === d && f(x));
+    const car = (x) => x.k === 'cardio', lif = (x) => x.k === 'lift';
+    const mine = new Set(s.on.map((e) => e.g)), leg = mine.has('하체');
+    const out = [];
+    for (const day of v.days) {
+      const d = day.date;
+      if (d < v.today || (d === s.date && !s.owe)) continue;
+      const y = addDays(d, -1), t = addDays(d, 1), c = at(d, car)[0], hard = at(d, (x) => lif(x) && !x.opt)[0], soft = at(d, (x) => lif(x) && x.opt)[0];
+      const near = [y, t].flatMap((k) => at(k, lif)).find((x) => x.on.some((e) => mine.has(e.g)));
+      let bad = 0, why = '비어 있는 날이에요';
+      if (day.sets > 0) { bad = 3; why = '이미 운동한 날이에요'; }
+      else if (hard) { bad = 3; why = hard.t + ' 하는 날이에요'; }
+      else if (c && (!c.opt || c.d)) { bad = 3; why = c.t + ' 하는 날이에요'; }
+      else if (leg && at(t, car).length) { bad = 2; why = at(t, car)[0].t + ' 전날이라 다리가 무거울 수 있어요'; }
+      else if (leg && at(y, car).length) { bad = 2; why = at(y, car)[0].t + ' 다음 날이라 다리가 무거울 수 있어요'; }
+      else if (day.dow === 0) { bad = 2; why = '쉬는 날이에요'; }
+      else if (c) { bad = 1; why = c.t + josa(c.t, '을', '를') + ' 안 하면 이날 해요'; }
+      else if (near) { bad = 1; why = '앞뒤 날에 같은 부위가 있어요'; }
+      else if (soft) why = soft.t + ' 대신 해요';
+      out.push({ date: d, dow: day.dow, bad, why });
+    }
+    return out;
+  }
+  function planBest(v, id) { return planMoves(v, id).filter((x) => x.bad < 2).sort((a, b) => a.bad - b.bad || (a.date < b.date ? -1 : 1))[0] || null; }
+  // 계획 종목의 이번 목표. fixed(노션 목표 표를 그대로 따르는 계획)면 표의 무게와 횟수를 쓰고,
+  // 아니면 지난 실적으로 정한다(횟수를 다 채웠으면 무게가 오른다). 실적이 없을 때만 계획에 적힌 값을 쓴다
+  function planTarget(e, sessions, unit, fixed) {
+    const own = e.r > 0 ? { kg: e.kg > 0 ? e.kg : 0, reps: e.r, src: 'plan' } : null;
+    if (own && fixed) return own;
+    const nt = nextTarget(e.n, sessions, unit, e.lo && e.hi ? [e.lo, e.hi] : null);
+    return nt ? { kg: nt.kg, reps: nt.reps, src: nt.kind } : own;
+  }
+
+  // ---------- 계획 제안 ----------
+  const DEF_EX = {
+    '하체': ['레그 프레스 (머신)', '라잉 레그 컬 (머신)', '레그 익스텐션 (머신)'], '가슴': ['벤치 프레스 (바벨)', '체스트 프레스 (머신)', '버터플라이 (펙덱)'],
+    '등': ['랫 풀다운 (케이블)', '시티드 로우 (머신)', '덤벨 로우'], '어깨': ['숄더 프레스 (덤벨)', '레터럴 레이즈 (덤벨)'], '팔': ['바이셉스 컬 (덤벨)', '트라이셉스 푸쉬 다운'], '복근': ['케이블 크런치', '크런치'],
+  };
+  const DEF_DOW = { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 5, 6], 6: [1, 2, 3, 4, 5, 6] };
+  function perms(n) {
+    let out = [[]];
+    for (let i = 0; i < n; i++) out = out.flatMap((p) => Array.from({ length: n }, (x, k) => k).filter((k) => !p.includes(k)).map((k) => p.concat(k)));
+    return out;
+  }
+  // 지난 8주 기록으로 요일 계획을 짠다. 근력 운동한 날이 4일보다 적으면 기본 계획을 준다
+  // opt: { parts, sets, days, userDict } (마이의 목표와 같다)
+  function planPropose(workouts, today, opt) {
+    opt = opt || {};
+    const goal = (opt.parts && opt.parts.length ? opt.parts : SCORE_GOAL.parts).filter((p) => SIX.includes(p));
+    const goalSets = +opt.sets || SCORE_GOAL.sets, n = Math.max(1, Math.min(6, +opt.days || SCORE_GOAL.days)), dict = opt.userDict;
+    const from = addDays(today, -56), recs = (workouts || []).filter((w) => w && w.date >= from && w.date <= today);
+    const cnt = {}, mainAt = {}, mains = {}, fut = {}, exs = {}, pals = {};
+    let lifts = 0;
+    for (const w of recs) {
+      const dow = dowNum(w.date), g = {}, seen = [];
+      if (w.futsal) fut[dow] = (fut[dow] || 0) + 1;
+      for (const [name, sets] of mergeByName(w.exercises)) {
+        if (isCardioExercise(name, sets)) continue;
+        const p = p6(partOf(name, dict)), k = exKey(name), o = exs[p] || (exs[p] = {});
+        g[p] = (g[p] || 0) + workSets(sets); seen.push(p);
+        o[k] = { n: name, c: ((o[k] && o[k].c) || 0) + 1 };
+      }
+      const m = SIX.filter((p) => g[p]).sort((a, b) => g[b] - g[a])[0];
+      if (!m) continue;
+      lifts++; cnt[dow] = (cnt[dow] || 0) + 1; mains[m] = (mains[m] || 0) + 1;
+      (mainAt[dow] || (mainAt[dow] = {}))[m] = (mainAt[dow][m] || 0) + 1;
+      for (const p of new Set(seen)) if (p !== m) { const o = pals[p] || (pals[p] = {}); o[m] = (o[m] || 0) + 1; }
+    }
+    const auto = lifts >= 4, futDays = auto ? WEEK.filter((d) => fut[d] >= 3) : [];
+    let dows = DEF_DOW[n].slice();
+    if (auto) {
+      const free = WEEK.filter((d) => !futDays.includes(d) && cnt[d]).sort((a, b) => cnt[b] - cnt[a] || WEEK.indexOf(a) - WEEK.indexOf(b)).slice(0, n);
+      for (const d of DEF_DOW[n].concat([1, 3, 5, 2, 4, 6])) if (free.length < n && !free.includes(d) && !futDays.includes(d)) free.push(d);
+      dows = free;
+    }
+    dows.sort((a, b) => WEEK.indexOf(a) - WEEK.indexOf(b));
+    const m = dows.length, slots = Array.from({ length: m }, () => []);
+    goal.forEach((p, i) => slots[i % m].push(p));
+    const often = goal.slice().sort((a, b) => (mains[b] || 0) - (mains[a] || 0));
+    for (let i = goal.length; i < m; i++) slots[i].push(often[(i - goal.length) % often.length]);
+    // 부위를 자주 하던 요일에 둔다. 같은 부위가 이어지거나 하체가 풋살 옆이면 깎는다
+    let best = null, bs = -1e9;
+    for (const q of perms(m)) {
+      let v = 0;
+      q.forEach((si, i) => {
+        for (const p of slots[si]) {
+          v += (mainAt[dows[i]] && mainAt[dows[i]][p]) || 0;
+          if (i && dows[i] - dows[i - 1] === 1 && slots[q[i - 1]].includes(p)) v -= 2;
+          if (p === '하체' && futDays.some((f) => [1, 6].includes(Math.abs(f - dows[i])))) v -= 1.5;
+        }
+      });
+      if (v > bs + 1e-9) { bs = v; best = q; }
+    }
+    const times = {}, used = {};
+    for (const s of slots) for (const p of s) times[p] = (times[p] || 0) + 1;
+    const listOf = (p) => { const own = Object.values(exs[p] || {}).sort((a, b) => b.c - a.c).filter((x) => x.c >= 2).map((x) => x.n); return own.concat((DEF_EX[p] || []).filter((d) => !own.some((o) => exKey(o) === exKey(d)))); };
+    const item = (name, s) => { const [lo, hi] = repRange(name); return { n: name, p: partOf(name, dict), s, lo, hi }; };
+    const pick = (p, sets) => {
+      const c = sets >= 9 ? 3 : sets >= 5 ? 2 : 1, list = listOf(p), st = used[p] || 0, out = [];
+      for (let i = 0; i < c; i++) out.push(item(list[(st + i) % list.length], Math.floor(sets / c) + (i < sets % c ? 1 : 0)));
+      used[p] = st + c;
+      return out;
+    };
+    const days = {};
+    dows.forEach((d, i) => { days[d] = { k: 'lift', x: slots[best[i]].flatMap((p) => pick(p, Math.max(3, Math.ceil(goalSets / times[p])))) }; days[d].main = slots[best[i]]; });
+    // 목표는 아니지만 자주 하는 부위(3일 이상)는 같이 하던 날에 3세트
+    if (auto) for (const p of SIX.filter((x) => !goal.includes(x))) {
+      const top = Object.values(exs[p] || {}).sort((a, b) => b.c - a.c)[0];
+      if (!top || top.c < 3) continue;
+      const to = dows.filter((d) => days[d].x.length < 5).sort((a, b) => sum(days[b].main, (q) => (pals[p] || {})[q] || 0) - sum(days[a].main, (q) => (pals[p] || {})[q] || 0) || days[a].x.length - days[b].x.length)[0];
+      if (to !== undefined) days[to].x.push(item(top.n, 3));
+    }
+    for (const d of dows) delete days[d].main;
+    for (const f of futDays) if (!days[f]) days[f] = { k: 'cardio', fut: true, t: '풋살', opt: fut[f] < 6, x: [] };
+    return { v: 1, src: auto ? 'auto' : 'tpl', at: auto ? mondayOf(today) : today, days };
+  }
+  // 노션 운동 목표 표의 줄(nt.js planRows)을 요일 계획으로. nameOf: 표의 이름을 기록에 쓰는 종목 이름으로 바꾼다
+  function planFromGoals(rows, today, nameOf, userDict) {
+    const days = {};
+    for (const r of (rows || []).slice().sort((a, b) => (a.s === b.s ? (a.o || 0) - (b.o || 0) : a.s < b.s ? -1 : 1))) for (const d of r.d || []) {
+      const opt = !!r.opt || (r.optd || []).includes(d);
+      if (r.k === 'cardio') { days[d] = { ...(days[d] || {}), k: 'cardio', t: r.s, fut: /풋살|축구/.test(r.s), opt, x: [] }; continue; }
+      const name = nameOf ? nameOf(r.n) : r.n, e = { n: name, p: partOf(name, userDict), s: r.st || 3, r: r.r || null, kg: r.kg || null, lo: r.lo || null, hi: r.hi || null };
+      if (r.k === 'alt') { const o = days[d] || (days[d] = { k: 'cardio', t: r.s, opt: true, x: [] }); o.alt = (o.alt || []).concat(e); continue; }
+      const o = days[d] && days[d].k === 'lift' ? days[d] : (days[d] = { k: 'lift', opt, x: [] });
+      o.x.push(e);
+    }
+    return Object.keys(days).length ? { v: 1, src: 'goals', at: mondayOf(today), days } : null;
+  }
+
   // ---------- 노션 기록 행에서 주 단위 풋살 횟수 ----------
   function weekFutsal(workouts, monday) {
     const sunday = addDays(monday, 6);
@@ -1420,7 +1671,7 @@
   }
 
   return {
-    VERSION: '0.8.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.9.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine, textNumbers, fromAi,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
@@ -1430,5 +1681,6 @@
     THRESHOLDS, KEY3,
     SIX, LV_CUT, SCORE_GOAL, six, exKey, hasLift, isActiveDay, bests, weekScore100, level100, scoreHistory, needThisWeek, prTimeline, e1rmSeries, topLifts, freqLifts,
     daysBetween, dowNum, noteView, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
+    WEEK, p6, dayTitle, planDays, planWeek, planMoves, planBest, planTarget, planPropose, planFromGoals,
   };
 });

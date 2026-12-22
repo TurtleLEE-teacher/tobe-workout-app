@@ -1,5 +1,5 @@
 /* 운동멱살 notify.js: 폰 알림(0.5.0, 2026-12-22). 식단멱살 알림과 같은 방식으로, 기록이나 설정이 바뀔 때마다 앞으로 7일 알림을 통째로 다시 예약한다.
- * 운동하는 요일 알림(그날 이미 운동했으면 안 울림), 쉰 날 알림(마지막 운동 뒤 4일째), 월요일 아침 지난주 성적표.
+ * 계획한 날 알림(그날 할 것을 알린다. 직접 고른 요일로도 된다, 그날 이미 운동했으면 안 울림), 쉰 날 알림(마지막 운동 뒤 4일째), 월요일 아침 지난주 성적표.
  * 계획은 core.buildNotifs(순수 함수, 시험 있음)가 짜고, 이 파일은 안드로이드 로컬 알림에 넣기만 한다.
  * 알림은 폰 안에서 만들고 서버를 거치지 않는다. 웹판에는 플러그인이 없어 예약하지 않고 다음 알림 시각만 보여 준다. */
 (function (root) {
@@ -39,7 +39,7 @@
     const trained = S.workouts.filter((w) => w.date >= today && core.isActiveDay(w)).map((w) => w.date);
     let lastActive = null;
     for (let i = S.workouts.length - 1; i >= 0; i--) { const w = S.workouts[i]; if (w.date <= today && core.isActiveDay(w)) { lastActive = w.date; break; } }
-    return { today, now, trained, lastActive, weekly: weeklyText(today, now) };
+    return { today, now, trained, lastActive, weekly: weeklyText(today, now), plan: WM.mods.plan ? WM.mods.plan.notifDays() : null };
   }
   const plan = () => core.buildNotifs(S.notify, ctx());
   const atOf = (n) => new Date(n.date + 'T' + n.time + ':00+09:00');
@@ -75,7 +75,9 @@
   // ---------- 마이 > 알림 ----------
   const sw = (act, on, label) => '<button class="switch' + (on ? ' on' : '') + '" data-act="' + act + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"></button>';
   const row = (act, on, ic, t, label, sub) => '<div class="li">' + ui.lic(ic, t) + '<span class="grow">' + label + '<span class="sub">' + sub + '</span></span>' + sw(act, on, label) + '</div>';
+  const byPlan = () => S.notify.byPlan !== false;
   function daysLabel() {
+    if (byPlan()) return '계획한 날';
     const N = S.notify, ds = DOW7.filter(([v]) => (N.days || []).includes(v)).map(([, l]) => l);
     return ds.length === 7 ? '매일' : ds.length ? ds.join(', ') : '요일 없음';
   }
@@ -86,9 +88,10 @@
     if (!isApp()) h += '<div class="card soft"><p class="small" style="margin:0">웹판에서는 폰 알림이 오지 않아요. 안드로이드 앱에서 켜면 아래 시각에 울려요.</p></div>';
     h += '<div class="list">' + row('ntoggle', N.on, 'bell', 'orange', '알림 받기', '아래 알림을 모두 켜고 꺼요') + '</div>';
     h += '<div class="sec-title"><span>운동하는 날 알림</span></div><div class="card"' + (N.on ? '' : ' style="opacity:.55"') + '>';
-    h += '<div class="field" style="margin-top:0"><span>요일</span><div class="dows">' + DOW7.map(([v, l]) => '<button class="' + ((N.days || []).includes(v) ? 'on' : '') + '" data-act="nday" data-v="' + v + '" aria-pressed="' + ((N.days || []).includes(v) ? 'true' : 'false') + '">' + l + '</button>').join('') + '</div></div>';
+    h += '<div class="between"><span class="grow">계획한 날에 알림<span class="xs muted" style="display:block">그날 할 운동과 세트를 알려 줘요</span></span>' + sw('nbyplan', byPlan(), '계획한 날에 알림') + '</div>';
+    if (!byPlan()) h += '<div class="field"><span>요일</span><div class="dows">' + DOW7.map(([v, l]) => '<button class="' + ((N.days || []).includes(v) ? 'on' : '') + '" data-act="nday" data-v="' + v + '" aria-pressed="' + ((N.days || []).includes(v) ? 'true' : 'false') + '">' + l + '</button>').join('') + '</div></div>';
     h += '<label class="field" style="margin-bottom:0"><span>시각</span><input class="inp" type="time" data-nt="time" value="' + esc(N.time) + '"></label>';
-    h += '<p class="xs muted" style="margin:12px 0 0">그날 이미 운동을 기록했으면 울리지 않아요. 주 목표는 ' + S.prof.days + '일이에요.</p></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">그날 이미 운동을 기록했으면 울리지 않아요.' + (byPlan() ? ' 요일은 마이 > 주간 계획에서 바꿔요.' : '') + '</p></div>';
     h += '<div class="list"' + (N.on ? '' : ' style="opacity:.55"') + '>' + row('nweekly', N.weekly !== false, 'report', 'blue', '월요일 아침 성적표', '월요일 8시 30분에 지난주 점수와 이번 주 한 가지를 알려 줘요') +
       row('nidle', N.idle !== false, 'clock', 'pink', '쉰 날 알림', '마지막 운동 뒤 4일째에 알려 줘요. 5일째부터 캐릭터가 흐물해져요') + '</div>';
     h += '<div class="card"><div class="small" id="nstate">' + esc(state || nextText(plan())) + '</div>' + (isApp() ? '<button class="btn sub sm" style="margin-top:12px" data-act="ntest">' + ICON.bell + ' 시험 알림 보내기 (5초 뒤)</button>' : '') + '</div>';
@@ -105,6 +108,7 @@
       ui.toast(S.notify.on ? '알림을 켰어요. ' + nextText(plan()) : '알림을 껐어요');
       return true;
     }
+    if (a === 'nbyplan') { S.notify = { ...S.notify, byPlan: !byPlan() }; await save(); return true; }
     if (a === 'nday') {
       const v = +ds.v, d = S.notify.days || [];
       S.notify = { ...S.notify, days: d.includes(v) ? d.filter((x) => x !== v) : d.concat([v]).sort() };

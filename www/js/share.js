@@ -69,21 +69,26 @@
   function partsRow(w) {
     return (w.parts || []).slice(0, 3).map((p) => { const v = w.g[p] || 0; return [v + '/' + w.goalSets, p + ' 세트', v >= w.goalSets ? SIG.good : v < w.goalSets * 0.3 ? SIG.bad : '']; });
   }
+  // 이번 주는 홈과 같은 숫자를 쓴다: 이번 주 계획에서 꼭 할 부위 세트
+  function planPartsRow(w, pv) {
+    const ps = core.SIX.filter((p) => pv.parts[p] && pv.parts[p].p > 0).sort((a, b) => pv.parts[b].p - pv.parts[a].p).slice(0, 3);
+    return core.SIX.filter((p) => ps.includes(p)).map((p) => { const v = w.g[p] || 0, o = pv.parts[p]; return [v + '/' + o.p, p + ' 세트', v >= o.p ? SIG.good : o.owe ? SIG.bad : '']; });
+  }
   const setsOf = (w) => core.SIX.reduce((a, p) => a + (w.g[p] || 0), 0);
   function cardData(kind, hide) {
     if (kind === 'week') {
       const r = ui.lastWeekReport(), lv = core.level100(r.total), w = r.score;
-      return { date: ui.mmdd(r.monday) + ' ~ ' + ui.mmdd(r.sunday), title: '지난주 나 ' + ui.LEVELS[lv - 1], level: lv,
+      return { date: ui.mmdd(r.monday) + ' ~ ' + ui.mmdd(r.sunday), title: '지난주 운동 성적표', level: lv,
         msg: hide ? (r.days >= r.goalDays ? '한 주 목표를 채웠어요' : '이번 주는 더 꾸준히 해 볼게요') : r.line,
         cols: hide ? null : [[r.total + '점', '지난주 점수', SIG[ui.signal(r.total)]], [r.days + '/' + r.goalDays + '일', '운동한 날', r.days >= r.goalDays ? SIG.good : ''], [setsOf(w) + '세트', '본세트', '']],
         parts: hide ? null : partsRow(w) };
     }
-    const H = ui.history(), w = H[H.length - 1], lv = w.level, today = core.todayKST();
+    const H = ui.history(), w = H[H.length - 1], lv = w.level, today = core.todayKST(), pv = WM.mods.plan.view();
     const trained = ui.isLiftDay(S.workouts.find((x) => x.date === today));
-    return { date: ui.mmdd(w.monday) + ' ~ ' + ui.mmdd(core.addDays(w.monday, 6)), title: '이번 주 나 ' + ui.LEVELS[lv - 1], level: lv,
+    return { date: ui.mmdd(w.monday) + ' ~ ' + ui.mmdd(core.addDays(w.monday, 6)), title: '이번 주 운동', level: lv,
       msg: trained ? '오늘 펌핑 됐어요' : hide ? '이번 주도 세트를 채우는 중이에요' : '이번 주 ' + w.days + '일 운동했어요',
-      cols: hide ? null : [[w.total + '점', '이번 주 점수', SIG[ui.signal(w.total)]], [w.days + '/' + w.goalDays + '일', '운동한 날', w.days >= w.goalDays ? SIG.good : ''], [setsOf(w) + '세트', '본세트', '']],
-      parts: hide ? null : partsRow(w) };
+      cols: hide ? null : [pv.need ? [Math.round(Math.min(1, pv.rate) * 100) + '%', '계획 달성', pv.rate >= 0.8 ? SIG.good : ''] : [w.total + '점', '이번 주 점수', SIG[ui.signal(w.total)]], pv.need ? [pv.n + '/' + pv.need + '번', '계획한 운동', pv.n >= pv.need ? SIG.good : ''] : [w.days + '/' + w.goalDays + '일', '운동한 날', w.days >= w.goalDays ? SIG.good : ''], [setsOf(w) + '세트', '본세트', '']],
+      parts: hide ? null : pv.need ? planPartsRow(w, pv) : partsRow(w) };
   }
 
   async function open(kind) {

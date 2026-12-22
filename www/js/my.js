@@ -9,7 +9,7 @@
   const S = ui.S, esc = ui.esc, ICON = ui.ICON;
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
-  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries', 'weights', 'notify', 'theme', 'shareHide'];
+  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries', 'weights', 'notify', 'theme', 'shareHide', 'plan', 'planWk'];
   const FEEDBACK_MAIL = 'ahfifa88@gmail.com';
   const INJ_WEEKS = [[1, '1주'], [2, '2주'], [4, '4주'], [6, '6주'], [8, '8주']];
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
@@ -48,9 +48,9 @@
     const look = (P.sex === 'f' ? '여자' : '남자') + ', ' + (P.costume === 'w' ? '트레이닝복' : '기본 티');
     let h = '<div class="top"><h1>마이</h1></div>';
     // 캐릭터 카드(식단멱살 프로필 카드 자리)
-    h += '<div class="card"><button class="between prof" data-act="myopen" data-v="mychar"><span class="row"><img class="prof-img" src="' + ui.charSrc(lv) + '" alt="" width="56" height="81"><span><b class="prof-n">' + esc(ui.LEVELS[lv - 1]) + '</b><span class="small muted">' + esc(look) + '</span></span></span>' + ICON.right + '</button></div>';
-    // 주간 목표 카드(식단멱살 목표 칼로리 카드 자리)
-    h += '<div class="card"><button class="between goalc" data-act="myopen" data-v="mygoal"><span><span class="xs muted">주간 목표</span><b class="goal-big num">부위마다 ' + P.sets + '세트</b><span class="small muted">' + esc(P.parts.join(', ')) + ', 주 ' + P.days + '일</span></span>' + ICON.right + '</button></div>';
+    h += '<div class="card"><button class="between prof" data-act="myopen" data-v="mychar"><span class="row"><img class="prof-img" src="' + ui.charSrc(lv) + '" alt="" width="56" height="81"><span><b class="prof-n">내 캐릭터</b><span class="small muted">' + esc(look) + '</span></span></span>' + ICON.right + '</button></div>';
+    // 주간 계획 카드(식단멱살 목표 칼로리 카드 자리)
+    h += '<div class="card"><button class="between goalc" data-act="myopen" data-v="plan"><span><span class="xs muted">주간 계획</span><b class="goal-big num">' + esc(WM.mods.plan.myValue()) + '</b><span class="small muted">요일마다 할 운동을 정해 둬요</span></span>' + ICON.right + '</button></div>';
     // 운동 설정
     const inj = activeInjuries();
     h += '<div class="list">' +
@@ -85,7 +85,7 @@
     h += '<div class="field" style="margin-top:0"><span>목표 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (P.parts.includes(p) ? ' on' : '') + '" data-act="mypart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
     h += '<div class="field"><span>부위마다 주 목표 세트</span>' + seg('sets', [[6, '초보 6'], [10, '보통 10'], [14, '상급 14']]) + '</div>';
     h += '<div class="field" style="margin-bottom:0"><span>주 목표 운동 일수</span>' + seg('days', [[2, '2일'], [3, '3일'], [4, '4일'], [5, '5일']]) + '</div></div>';
-    h += '<p class="xs muted pnote">부위 볼륨 60점을 목표 부위에 똑같이 나눠요. 목표를 바꾸면 지난 주 점수도 새 목표로 다시 계산해요.</p>';
+    h += '<p class="xs muted pnote">리포트 점수의 목표예요. 부위 볼륨 60점을 목표 부위에 똑같이 나눠요. 주간 계획에서 「내 기록으로 다시 짜기」를 누르면 이 목표로 요일 계획을 새로 짜요.</p>';
     return '<div class="panel">' + h + '</div>';
   }
   // 부상 모드: 부위와 기간. 그 기간에는 주간 점수 목표에서 그 부위를 뺀다
@@ -263,7 +263,7 @@
     let h = '<div class="panel">' + sheetTop('캐릭터') + '<div class="card"><div class="my-char"><img src="' + ui.charSrc(lv) + '" alt="" width="88" height="128"><div class="grow">';
     h += '<div class="field" style="margin-top:0"><span>성별</span>' + seg('sex', [['m', '남자'], ['f', '여자']]) + '</div>';
     h += '<div class="field" style="margin-bottom:0"><span>옷</span>' + seg('costume', [['t', '기본 티'], ['w', '트레이닝복']]) + '</div></div></div>';
-    h += '<p class="xs muted" style="margin:12px 0 0">캐릭터는 지난 두 주 평균 점수로 자라요. 지금 등급: ' + esc(ui.LEVELS[lv - 1]) + '</p></div></div>';
+    h += '<p class="xs muted" style="margin:12px 0 0">캐릭터 몸은 지난 두 주 평균 점수로 자라요.</p></div></div>';
     return h;
   }
   function restSheet() {
@@ -279,17 +279,18 @@
     const cur = S.theme in ui.THEMES ? S.theme : 'blue';
     let h = '<div class="panel">' + sheetTop('화면 색') + '<div class="card"><div class="themes">';
     h += Object.entries(ui.THEMES).map(([k, t]) => '<button class="th' + (k === cur ? ' on' : '') + '" data-act="mytheme" data-v="' + k + '" aria-pressed="' + (k === cur ? 'true' : 'false') + '"><i style="background:linear-gradient(135deg,' + t.h[1] + ',' + t.pri + ')">' + (k === cur ? ICON.check : '') + '</i><span>' + esc(t.n) + '</span></button>').join('');
-    h += '</div><p class="xs muted" style="margin:12px 0 0">버튼, 나의 몸 카드, 차트 색이 같이 바뀌어요. 점수 색(빨강, 노랑, 초록)은 그대로예요.</p></div></div>';
+    h += '</div><p class="xs muted" style="margin:12px 0 0">버튼, 이번 주 계획 카드, 차트 색이 같이 바뀌어요. 점수 색(빨강, 노랑, 초록)은 그대로예요.</p></div></div>';
     return h;
   }
   // 사용 가이드(식단멱살 사용 가이드와 같은 자리). 처음 쓰는 사람이 5분 안에 알 것만
   const GUIDE = [
     ['dumbbell', 'pri', '기록하기', ['아래 가운데 + 를 눌러 종목을 고르고, 세트마다 무게와 횟수를 넣고 체크해요.', '체크하면 휴식 타이머가 돌아요. 다 하면 「끝내고 저장」을 눌러요.', '홈 부위 타일이나 자주 하는 종목을 누르면 바로 기록 화면으로 가요.']],
-    ['target', 'green', '주간 점수 100점', ['부위 볼륨 60점: 목표 부위 세트를 채운 만큼이에요.', '꾸준함 20점: 운동한 날 수예요. 유산소, 풋살만 한 날도 세요.', '성장 10점: 자주 하는 종목이 지난 4주 최고를 넘으면 받아요.', '균형 10점: 목표 밖 부위도 3세트씩 했는지 봐요.']],
-    ['my', 'purple', '캐릭터 등급', ['지난 두 주 평균 점수로 정해요. 30 말랑이, 45 보통이, 60 탄탄이, 75 근육이, 90 몸짱.', '운동한 날은 캐릭터가 펌핑되고, 4일 넘게 쉬면 흐물해져요.', '바쁜 주는 「이번 주 쉼」을 누르면 평균에서 빠져요(4주에 1번).']],
+    ['cal', 'green', '요일 계획과 실적', ['지난 8주 기록으로 월요일부터 일요일까지 계획을 짜 둬요. 기록이 없으면 기본 계획으로 시작해요.', '운동을 저장하면 요일이 달라도 같은 종목, 같은 부위 계획에 맞춰 채워요.', '못 한 날은 홈에서 옮길 날을 골라 줘요. 한 번 누르면 옮겨지고, 건너뛰어도 돼요.', '모든 세트에서 횟수를 다 채우면 다음 계획 무게가 올라가요.', '계획 고치기에서 매주 계획과 이번 주만의 계획을 따로 바꿔요.']],
+    ['target', 'orange', '리포트 점수 100점', ['부위 볼륨 60점: 목표 부위 세트를 채운 만큼이에요.', '꾸준함 20점: 운동한 날 수예요. 유산소, 풋살만 한 날도 세요.', '성장 10점: 자주 하는 종목이 지난 4주 최고를 넘으면 받아요.', '균형 10점: 목표 밖 부위도 3세트씩 했는지 봐요.']],
+    ['my', 'purple', '캐릭터', ['몸은 지난 두 주 평균 점수로 자라요.', '운동한 날은 캐릭터가 펌핑되고, 4일 넘게 쉬면 흐물해져요.', '바쁜 주는 「이번 주 쉼」을 누르면 계획과 평균에서 빠져요(4주에 1번).']],
     ['report', 'blue', '리포트', ['월요일마다 지난주 성적표가 나와요. 점수, 운동한 날, 가장 센 날, 이번 주 한 가지를 알려 줘요.', '나머지 차트는 접혀 있어요. 제목을 누르면 열려요.']],
-    ['bell', 'orange', '알림', ['마이 > 알림에서 운동하는 요일과 시각을 골라요.', '그날 이미 운동했으면 울리지 않아요. 월요일 아침에는 성적표를 알려 줘요.']],
-    ['share', 'pink', '공유', ['홈 나의 몸 카드 오른쪽 위, 리포트 성적표의 공유 버튼으로 그림을 만들어요.', '숫자 숨기기를 켜면 캐릭터만 보여요.']],
+    ['bell', 'orange', '알림', ['마이 > 알림에서 켜면 계획한 날에 그날 할 운동을 알려 줘요. 요일을 직접 골라도 돼요.', '그날 이미 운동했으면 울리지 않아요. 월요일 아침에는 성적표를 알려 줘요.']],
+    ['share', 'pink', '공유', ['홈 이번 주 계획 카드 오른쪽 위, 리포트 성적표의 공유 버튼으로 그림을 만들어요.', '숫자 숨기기를 켜면 캐릭터만 보여요.']],
     ['notion', 'ink', '노션과 맞추기', ['홈 위 노션 버튼을 누르고 「노션으로 연결」을 눌러요. 노션에서 허용만 하면 운동 기록 표가 만들어져요.', '연결하면 저장한 운동이 노션에 쌓이고, 노션에 적은 운동도 앱에 들어와요. 버튼에 마지막으로 맞춘 시각이 보여요.', '연결하지 않아도 노션 템플릿과 CSV 파일로 옮길 수 있어요.']],
     ['download', 'gray', '기록 지키기', ['기록은 이 폰에만 있어요. 폰을 바꾸기 전에 마이 > 백업과 내보내기에서 백업 파일을 만들어 두세요.']],
   ];
