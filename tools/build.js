@@ -1,4 +1,4 @@
-/* tools/build.js: www 파일과 core.js 를 문자열로 넣은 dist/worker.js 를 만든다. node tools/build.js
+/* tools/build.js: www 파일과 core.js, nt.js 를 문자열로 넣은 dist/worker.js 를 만든다. node tools/build.js
  * 바깥 패키지는 쓰지 않는다. dist/worker.js 는 wrangler 로 올릴 파일이다(git 에는 올리지 않는다). */
 const fs = require('fs');
 const path = require('path');
@@ -27,9 +27,11 @@ function build(root) {
   const www = path.join(root, 'www');
   const assets = walk(www, www, {});
   const core = fs.readFileSync(path.join(www, 'js', 'core.js'), 'utf8');
+  const ntjs = fs.readFileSync(path.join(www, 'js', 'nt.js'), 'utf8');
   const worker = fs.readFileSync(path.join(root, 'server', 'worker.js'), 'utf8');
   const head = '/* 운동멱살 dist/worker.js: tools/build.js 가 만든 파일이다. 직접 고치지 않는다. */\n';
-  const coreBlock = 'const WM_CORE = (() => {\n  const module = { exports: {} };\n  const exports = module.exports;\n' + core + '\n  return module.exports;\n})();\n';
+  const wrap = (name, src) => 'const ' + name + ' = (() => {\n  const module = { exports: {} };\n  const exports = module.exports;\n' + src + '\n  return module.exports;\n})();\n';
+  const coreBlock = wrap('WM_CORE', core) + wrap('WM_NT', ntjs);
   const assetBlock = 'const WM_ASSETS = ' + JSON.stringify(assets) + ';\n';
   const out = head + coreBlock + assetBlock + worker;
   const dist = path.join(root, 'dist');

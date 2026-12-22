@@ -25,8 +25,15 @@ async function main() {
     const t = (s) => ({ title: [{ type: 'text', text: { content: s } }] });
     for (const g of ['스쿼트', '벤치프레스', '랫풀다운(머신)', '시티드 로우', '케이블 크런치', '풋살']) fn.addPage(map.dbs.goals, { [map.props.goals.title]: t(g) });
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (u, i) => (String(u).startsWith('https://api.notion.com') ? fn.fetch(u, i) : realFetch(u, i));
-    env = { APP_KEY: 'dev-key', NOTION_TOKEN: 'fake-token', NOTION_MAP: JSON.stringify(map), RETRY_MS: 1 };
+    // 가짜 노션 로그인(0.8.0): 허용 화면(/fake-notion)에서 고른 사람이 code 로 온다. owner 면 운영자
+    const jr = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const oauth = (u, i) => {
+      const b = JSON.parse(i.body || '{}');
+      if (/\/oauth\/token$/.test(u)) return jr({ access_token: 'fake_' + 'a'.repeat(40), refresh_token: 'fake_' + 'b'.repeat(40), workspace_name: '시험 노션', owner: { type: 'user', user: { object: 'user', id: b.code || 'user' } } });
+      return jr({});
+    };
+    globalThis.fetch = (u, i) => (/^https:\/\/api\.notion\.com\/v1\/oauth\//.test(String(u)) ? Promise.resolve(oauth(String(u), i)) : String(u).startsWith('https://api.notion.com') ? fn.fetch(u, i) : realFetch(u, i));
+    env = { APP_KEY: 'dev-key', NOTION_TOKEN: 'fake-token', NOTION_MAP: JSON.stringify(map), RETRY_MS: 1, NOTION_CLIENT_ID: 'fake-client', NOTION_CLIENT_SECRET: 'fake-secret', NOTION_STATE_KEY: 'fake-state-key', OWNER_NOTION_ID: 'owner', NOTION_OPEN_AT: args.includes('--closed') ? '2099-01-01T00:00:00+09:00' : '2026-01-01T00:00:00+09:00' };
     console.log('가짜 노션으로 띄운다. 앱 키: dev-key');
   } else if (!env.APP_KEY) throw new Error('APP_KEY 가 없다. 시험은 --fake');
   http.createServer(async (req, res) => {
@@ -37,9 +44,16 @@ async function main() {
       const headers = {};
       for (const [k, v] of Object.entries(req.headers)) headers[k] = Array.isArray(v) ? v.join(',') : v;
       const request = new Request('http://' + (req.headers.host || 'localhost') + req.url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
+      if (fake && req.url.startsWith('/fake-notion')) {
+        const q = new URL(request.url).searchParams, st = encodeURIComponent(q.get('state') || ''), a = (c, t) => '<p><a href="/notion/callback?' + c + '&state=' + st + '">' + t + '</a></p>';
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><meta charset="utf-8"><title>가짜 노션</title><h1>가짜 노션 허용 화면</h1>' + a('code=user', '액세스 허용(다른 사람)') + a('code=owner', '액세스 허용(운영자)') + a('error=access_denied', '취소'));
+        return;
+      }
       const out = await mod.fetch(request, env);
       const h = {};
       out.headers.forEach((v, k) => { h[k] = v; });
+      if (fake && /^https:\/\/api\.notion\.com\/v1\/oauth\/authorize\?/.test(h.location || '')) h.location = h.location.replace('https://api.notion.com/v1/oauth/authorize', '/fake-notion');
       res.writeHead(out.status, h);
       res.end(Buffer.from(await out.arrayBuffer()));
     } catch (e) { res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('서버 오류'); }
