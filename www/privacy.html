@@ -25,7 +25,7 @@
 <main>
 <p class="lang"><a href="#en">English</a></p>
 <h1>운동멱살 개인정보 처리방침</h1>
-<p class="meta">버전 v1.5, 시행일 2026-12-22, 운영: 터틀리(TurtleLEE)</p>
+<p class="meta">버전 v1.6, 시행일 2026-12-22, 운영: 터틀리(TurtleLEE)</p>
 
 <p>터틀리(TurtleLEE)는 운동 기록 앱 「운동멱살」(안드로이드 앱과 웹판)을 운영합니다.</p>
 <p>이 방침은 운동멱살이 어떤 정보를 어디에 두고, 어떻게 지우는지 알려 드립니다.</p>
@@ -67,6 +67,7 @@
 
 <h2>3. 다른 앱 기록 붙여넣기, 파일 가져오기</h2>
 <p>다른 운동 앱에서 복사한 글이나 내보낸 CSV 파일(Hevy, Strong, FitNotes, 노션 템플릿)을 넣으면 폰 안에서 읽어 기록으로 바꿉니다. 글과 파일은 서버로 보내지 않습니다.</p>
+<p>예외가 하나 있습니다. 운영자에게 연결 키를 받아 넣은 폰에서 「글로 적기」를 쓰면, 적은 글과 앱의 종목 이름 목록을 운영자 서버(Cloudflare)를 거쳐 Anthropic, PBC(미국)의 클로드 AI로 보내 읽습니다. 글을 종목, 무게, 횟수로 나누는 데만 쓰고, 운영자 서버에는 글과 결과를 남기지 않습니다. 지금은 운영자 본인만 키를 쓰고 다른 사람에게 키를 주지 않습니다. 키가 없으면 이 기능이 보이지 않고 글을 보내지 않습니다.</p>
 
 <h2>4. 알림과 권한</h2>
 <ul>
@@ -91,7 +92,7 @@
 
 <h2>7. 제3자 제공, 처리 위탁, 국외 이전</h2>
 <ul>
-  <li>개인정보를 다른 회사나 사람에게 주지 않고, 처리를 맡기지도 않습니다.</li>
+  <li>개인정보를 다른 회사나 사람에게 주지 않고, 처리를 맡기지도 않습니다. 연결 키를 넣은 폰(지금은 운영자 본인)의 「글로 적기」만 예외로 Anthropic, PBC(미국)가 글을 처리합니다(3항). 이 글은 Anthropic 의 정책에 따라 처리됩니다.</li>
   <li>안드로이드 앱은 Google Play 로 배포합니다. Google Play 가 다운로드와 설치 정보를 Google 정책에 따라 처리합니다.</li>
   <li>웹판(workout-mugsal.ahfifa88.workers.dev)은 Cloudflare, Inc.(미국)가 화면 파일을 전달합니다. 이때 Cloudflare 가 접속 기록(IP 주소, 접속 시각)을 자기 정책에 따라 남길 수 있습니다. 웹판의 기록도 그 브라우저 안에만 저장됩니다.</li>
   <li>국외 이전: 운영자는 개인정보를 국외로 보내지 않습니다. 웹판을 열 때와 설치 파일로 설치한 앱이 새 버전을 확인할 때 Cloudflare(미국) 서버가 위 접속 기록을, 업데이트를 내려받을 때 GitHub(미국)가 접속 기록을 처리할 수 있습니다.</li>
@@ -128,6 +129,7 @@
 
 <h2>14. 방침이 바뀔 때</h2>
 <p>기능이 바뀌어 받는 정보가 생기면(예: 계정 백업) 시행 7일 전에 앱 안 공지와 이 페이지로 알립니다.</p>
+<p>v1.6(2026-12-22): 연결 키를 넣은 폰에서만 쓰는 「글로 적기」(클로드 AI)를 적었습니다(3, 7항). 키가 없는 사용자의 정보는 전과 같이 폰 밖으로 나가지 않습니다.</p>
 <p>v1.5(2026-12-22): 홈에 노션 버튼이 생겨, 연결 키가 없으면 기록을 보내지 않는다는 점을 적었습니다(2항). 받는 정보는 바뀌지 않았습니다.</p>
 <p>v1.4(2026-12-22): 체중과 체성분 기록, 운동 알림(요일, 쉰 날, 월요일 성적표), 공유 그림, 의견 보내기(메일 초안), 화면 색을 적었습니다(1, 4, 5항). 운영자 서버가 받는 정보는 바뀌지 않았습니다.</p>
 <p>v1.3(2026-12-19): 설치 파일로 설치한 앱의 새 버전 확인(5항)을 적고, 메뉴 이름(백업과 내보내기)을 바꿨습니다. 받는 정보는 바뀌지 않았습니다.</p>
@@ -138,7 +140,7 @@
 
 <section id="en" lang="en">
 <h1>Undong Meoksal Privacy Policy</h1>
-<p class="meta">Version 1.5, effective 2026-12-22, operated by TurtleLEE</p>
+<p class="meta">Version 1.6, effective 2026-12-22, operated by TurtleLEE</p>
 <div class="box">
   <ul>
     <li>No account. You use the app without signing in.</li>
@@ -153,6 +155,8 @@
 <p>Workout records (date, time, exercise name, weight, reps, set completion, warm-up flag, cardio time and distance, notes), goals and settings, saved routines and custom exercises, body weight (with body fat and skeletal muscle if you enter them), notification and screen color settings. Workout records and body weight may relate to health, so they never leave your phone.</p>
 <h2>Backup file</h2>
 <p>Export backup file creates one JSON file saved where you choose. We never receive it. Automatic Notion sync works only with a connection key, which is used by the operator's own Notion and is not given to other users. Without a key the app sends no records to our server or to Notion.</p>
+<h2>Text entry with AI</h2>
+<p>On a phone with a connection key (currently only the operator), text typed or pasted into the free-text entry, together with the app's exercise name list, is sent through our server (Cloudflare) to Claude, an AI service of Anthropic, PBC (USA), only to split it into exercises, weights and reps. Our server keeps neither the text nor the result. Without a key this feature is not shown and nothing is sent.</p>
 <h2>Update check</h2>
 <p>Apps installed from Google Play are updated by Google Play. Apps installed from the APK file ask our server only for the latest version number when opened (at most once every 6 hours). No records or device data are sent. Tapping Update downloads the public APK from GitHub, Inc. (USA).</p>
 <h2>Notifications</h2>
@@ -160,7 +164,7 @@
 <h2>Share image and feedback</h2>
 <p>The share button draws an image of your weekly score, workout days, sets and character on your phone. It is sent only to the app or person you pick in the share sheet. We never receive it. Send feedback opens a draft in your mail app addressed to ahfifa88@gmail.com with the app version. Only if you press send does that email (your address, what you wrote, app version) reach us. We use it only to reply and improve the app, and delete it 1 year after the inquiry is handled.</p>
 <h2>Third parties</h2>
-<p>We do not share or outsource personal data. The Android app is distributed through Google Play. The web version is served by Cloudflare, Inc. (USA), which may keep access logs (IP address, time) under its own policy.</p>
+<p>We do not share or outsource personal data, except the AI text entry above on phones with a connection key. The Android app is distributed through Google Play. The web version is served by Cloudflare, Inc. (USA), which may keep access logs (IP address, time) under its own policy.</p>
 <h2>Your rights</h2>
 <p>Your records are on your phone, so you can view, correct and delete them in the app at any time. For other requests, email the contact below.</p>
 <h2>Security</h2>
