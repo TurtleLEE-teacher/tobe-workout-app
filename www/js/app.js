@@ -41,6 +41,8 @@
     shield: svg('<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/>'),
     info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
     refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
+    camera: svg('<path d="M4 8h3.5L9 5.5h6L16.5 8H20a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>'),
+    image: svg('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5-5 3.5 3.5L16 13l4.5 4.5"/>'),
     trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
     // 0.5.0 (식단멱살 icons.js 와 같은 선 아이콘)
     down: svg('<path d="M6 9l6 6 6-6"/>'),
@@ -750,36 +752,89 @@
     const ta = $('#rawText'); if (ta) ta.value = S.paste.raw;
     reparse(); renderPasteOut();
   }
-  // ---------- 글로 적기: AI 가 읽어 종목과 세트 입력에 채운다 (0.7.0, 연결 키가 있는 폰에서만) ----------
+  // ---------- 글이나 사진으로 적기: AI 가 읽어 종목과 세트 입력에 채운다 (0.7.0, 사진은 0.9.2, 연결 키가 있는 폰에서만) ----------
+  const PHOTO_PICK = 4, PHOTO_PARTS = 6; // 한 번에 고르는 사진 수, 나눈 조각까지 보내는 장 수
+  const touchy = () => !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
+  const photoBtn = (ic, label, attr, off) => '<label class="btn gray' + (off ? ' off' : '') + '" role="button">' + ICON[ic] + label + '<input type="file" accept="image/*"' + attr + ' data-ai="photo"' + (off ? ' disabled' : '') + ' hidden></label>';
   function aiBoxInner() {
-    const P = S.paste, busy = !!P.busy;
-    return '<label class="field" style="margin:0"><span>글로 적기</span><textarea class="inp aitext" id="rawText" data-in="raw" spellcheck="false" placeholder="헤비에서 복사한 글을 붙여넣거나 말하듯 적어 주세요.&#10;예: 어제 벤치 60에 10개 3세트, 러닝 20분"' + (busy ? ' readonly' : '') + '>' + esc(P.raw) + '</textarea></label>' +
-      (P.err ? '<p class="small c-bad" style="margin:8px 0 0">' + esc(P.err) + '</p>' : '') +
-      '<button class="btn sub" style="margin-top:12px" data-act="airead"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span class="spin">' + ICON.refresh + '</span>AI가 읽는 중이에요' : 'AI로 채우기') + '</button>' +
-      '<p class="xs muted" style="margin:8px 0 0">적은 글을 클로드 AI로 보내 읽어요. 바로 저장하지 않고 입력란에 채워 드려요.</p>';
+    const P = S.paste, busy = P.busy, pic = busy === 'photo';
+    const spin = (t) => '<span class="spin">' + ICON.refresh + '</span>' + t;
+    return '<label class="field" style="margin:0"><span>글이나 사진으로 적기</span><textarea class="inp aitext" id="rawText" data-in="raw" spellcheck="false" placeholder="헤비에서 복사한 글을 붙여넣거나 말하듯 적어 주세요.&#10;예: 어제 벤치 60에 10개 3세트, 러닝 20분"' + (busy ? ' readonly' : '') + '>' + esc(P.raw) + '</textarea></label>' +
+      (P.err ? '<p class="small c-bad" role="alert" style="margin:8px 0 0">' + esc(P.err) + '</p>' : '') +
+      '<button class="btn sub" style="margin-top:12px" data-act="airead"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? spin(pic ? '사진을 읽는 중이에요' : 'AI가 읽는 중이에요') : 'AI로 채우기') + '</button>' +
+      '<div class="btnrow" style="margin-top:8px">' + (touchy() ? photoBtn('camera', '사진 찍기', ' capture="environment"', busy) + photoBtn('image', '앨범에서', ' multiple', busy) : photoBtn('image', '사진 올리기', ' multiple', busy)) + '</div>' +
+      '<p class="xs muted" style="margin:8px 0 0">자전거나 러닝머신 계기판, 워치나 운동 앱 화면, 운동 노트를 읽어요. 글과 사진은 클로드 AI로 보내 읽고, 입력란에 채워 드려요. 보고 저장하면 끝나요.</p>';
   }
   const aiBoxHtml = () => '<div class="card" id="aiBox">' + aiBoxInner() + '</div>';
   function renderAiBox() { const el = $('#aiBox'); if (el) el.innerHTML = aiBoxInner(); }
-  async function aiRead() {
+  // 사진을 줄여 JPEG 로 바꾼다. 새로 그리므로 찍은 곳(GPS) 같은 사진 속 정보는 빠진다
+  function openImg(file) {
+    return new Promise((ok, no) => {
+      const u = URL.createObjectURL(file), im = new Image();
+      im.onload = () => ok({ im, free: () => URL.revokeObjectURL(u) });
+      im.onerror = () => { URL.revokeObjectURL(u); no(new Error('사진 열기')); };
+      im.src = u;
+    });
+  }
+  function drawJpg(im, y, h, dw, dh, q) {
+    const c = doc.createElement('canvas'); c.width = dw; c.height = dh;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, dw, dh);
+    g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, y, im.naturalWidth, h, 0, 0, dw, dh);
+    const s = c.toDataURL('image/jpeg', q); c.width = c.height = 0;
+    return s;
+  }
+  async function readPhotos(files) {
+    const out = { parts: [], thumbs: [], day: '' }, each = Math.floor(PHOTO_PARTS / files.length);
+    for (const f of files) {
+      const { im, free } = await openImg(f);
+      try {
+        const w = im.naturalWidth, h = im.naturalHeight, tall = h > w * 2.4, k = Math.min(1, 720 / (tall ? w : Math.max(w, h)), 6000 / h);
+        if (!w || !h) throw new Error('사진 크기');
+        for (const c of core.photoCuts(w, h, each)) out.parts.push(drawJpg(im, c.y, c.h, c.dw, c.dh, .85).split(',')[1]);
+        out.thumbs.push({ tall, src: drawJpg(im, 0, h, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), .7) });
+      } finally { free(); }
+      const head = await f.slice(0, 65536).arrayBuffer().then((b) => new TextDecoder('latin1').decode(b), () => '');
+      const d = core.photoDay(f.name, head, core.todayKST());
+      if (d > out.day) out.day = d;
+    }
+    return out;
+  }
+  async function aiPhoto(list) {
+    const P = S.paste, all = [...list], files = all.slice(0, PHOTO_PICK);
+    if (P.busy || !files.length) return;
+    clearTimeout(parseTimer); parseTimer = null;
+    P.busy = 'photo'; P.err = ''; renderAiBox();
+    let pics = null;
+    try { pics = await readPhotos(files); } catch (e) { pics = null; }
+    if (WM.native && WM.native.dropShots) WM.native.dropShots(); // 앱이 찍어 둔 임시 사진은 바로 지운다
+    P.busy = false;
+    if (!pics) { P.err = '이 사진은 열 수 없어요. 화면 캡처나 JPG 사진으로 올려 주세요.'; renderAiBox(); return; }
+    if (all.length > PHOTO_PICK) toast('사진은 한 번에 ' + PHOTO_PICK + '장까지 읽어요');
+    await aiRead(pics);
+  }
+  async function aiRead(pics) {
     const P = S.paste, raw = P.raw.trim(), rec = WM.mods.rec;
     clearTimeout(parseTimer); parseTimer = null;
     if (P.busy) return;
-    if (!raw) { toast('운동한 내용을 먼저 적어 주세요'); return; }
+    if (!raw && !pics) { toast('운동한 내용을 먼저 적어 주세요'); return; }
     if (!S.ai) { toast('AI 읽기는 아직 쓸 수 없어요'); return; }
-    P.busy = true; P.err = ''; renderAiBox();
+    P.busy = pics ? 'photo' : true; P.err = ''; renderAiBox();
     let p = null, err = '';
     try {
       const n = rec.names();
-      const ai = await api.parse({ text: raw, today: core.todayKST(), names: n.all, recent: n.recent });
-      p = core.fromAi(ai, { text: raw, today: core.todayKST(), canon: canonName, known: rec.known, unitOf: unitFor, lastKg: rec.lastKg });
-      if (!p.exercises.length && !p.futsal && !p.km && !p.min && !p.steps) { p = null; err = '운동 기록을 찾지 못했어요. 종목과 횟수를 넣어 다시 적어 주세요.'; }
+      const ai = await api.parse({ text: raw, today: core.todayKST(), names: n.all, recent: n.recent, ...(pics ? { photos: pics.parts } : {}) });
+      p = core.fromAi(ai, { text: raw, today: core.todayKST(), canon: canonName, known: rec.known, unitOf: unitFor, lastKg: rec.lastKg, photo: !!pics });
+      if (!p.exercises.length && !p.futsal && !p.km && !p.min && !p.steps) {
+        err = pics ? '사진에서 운동 기록을 찾지 못했어요.' + (p.unread.length ? ' (' + p.unread[0] + ')' : '') + ' 숫자가 크게 보이게 다시 찍어 주세요.' : '운동 기록을 찾지 못했어요. 종목과 횟수를 넣어 다시 적어 주세요.';
+        p = null;
+      }
     } catch (e) { err = e.code ? e.message + '.' : '읽다가 문제가 생겼어요. 다시 해 주세요.'; p = null; }
     P.busy = false;
     if (p) {
-      const why = rec.fill(p, raw);
+      const why = rec.fill(p, raw, pics);
       if (!why) { S.paste = { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false }; S.mode = 'session'; if (!S.sheet) { render(); if (S.tab === 'rec') root.scrollTo(0, 0); } toast(p.exercises.length ? p.exercises.length + '종목을 채웠어요. 보고 저장해 주세요' : '채웠어요. 보고 저장해 주세요'); return; }
       err = why;
-    } else {
+    } else if (raw) {
       // AI 가 막혀도 헤비 글은 앱이 직접 읽을 수 있다
       reparse();
       if (P.parsed.exercises.length) { S.mode = 'paste'; err += ' 앱이 읽은 결과를 아래에 보여 드려요.'; }
@@ -788,7 +843,7 @@
     if (S.tab === 'rec' && !S.sheet) render(); else toast(err);
   }
   function pasteHtml() {
-    if (S.ai) return '<div class="top"><h1>글로 적기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' + aiBoxHtml() + '<div id="pasteOut">' + (S.paste.err && S.paste.parsed && S.paste.parsed.exercises.length ? pasteOutHtml() : '') + '</div>';
+    if (S.ai) return '<div class="top"><h1>글이나 사진으로 적기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' + aiBoxHtml() + '<div id="pasteOut">' + (S.paste.err && S.paste.parsed && S.paste.parsed.exercises.length ? pasteOutHtml() : '') + '</div>';
     return '<div class="top"><h1>기록 붙여넣기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' +
       '<div class="card"><label class="field" style="margin:0"><span>다른 운동 앱의 기록 글</span><textarea class="inp" id="rawText" data-in="raw" placeholder="여기에 붙여 넣어 주세요" spellcheck="false">' + esc(S.paste.raw) + '</textarea></label></div><div id="pasteOut">' + pasteOutHtml() + '</div>';
   }
@@ -1244,7 +1299,8 @@
   doc.addEventListener('change', async (ev) => {
     const el = ev.target, ds = el.dataset || {};
     try {
-      if (ds.in === 'futsal') { S.extras.futsal = el.checked; renderSummary(); }
+      if (ds.ai === 'photo') { const fs = [...(el.files || [])]; el.value = ''; await aiPhoto(fs); }
+      else if (ds.in === 'futsal') { S.extras.futsal = el.checked; renderSummary(); }
       else if (ds.part !== undefined) { S.parts[ds.part] = el.value; await store.setDict('parts', ds.part, el.value); touch(); renderPasteOut(); }
       else if (ds.goal !== undefined) { S.aliases[ds.goal] = el.value; await store.setDict('aliases', ds.goal, el.value); renderPasteOut(); }
       else if (ds.fix !== undefined) fixLine(+ds.fix, el.value);

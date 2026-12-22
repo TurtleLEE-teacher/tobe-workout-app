@@ -244,12 +244,39 @@
     for (const m of t.matchAll(RE_NATIVE)) if (m[1] || m[2]) out.add((KO_T[m[1]] || 0) + (KO_O[m[2]] || 0));
     return out;
   }
+  // 글에 나온 걸린 시간(초): 40:12, 1:05:30, 1시간 5분, 40분, 40 min
+  function textSecs(text) {
+    const t = String(text || ''), out = [];
+    for (const m of t.matchAll(/(?<![\d:])(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?![\d:])/g)) { out.push(m[3] ? +m[1] * 3600 + +m[2] * 60 + +m[3] : +m[1] * 60 + +m[2]); if (!m[3]) out.push(+m[1] * 3600 + +m[2] * 60); }
+    for (const m of t.matchAll(/(\d+)\s*(?:시간|h|hr)\s*(?:(\d+)\s*(?:분|m))?/gi)) out.push(+m[1] * 3600 + (+m[2] || 0) * 60);
+    for (const m of t.matchAll(/(\d+(?:\.\d+)?)\s*(?:분|m\b|min)/gi)) out.push(+m[1] * 60);
+    return out;
+  }
   const rawKey = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const pos = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : null);
-  // o: { text, today, canon(이름), known(이름), unitOf(이름), lastKg(이름): 지난번 가장 무거운 세트 }
+  // ---------- 사진 올리기 (0.9.2) ----------
+  const PHOTO_SIDE = 1568; // 클로드가 줄이지 않고 읽는 긴 변
+  // 사진을 어떻게 잘라 줄일지: 아주 긴 화면(스크롤 캡처)은 글씨가 뭉개지지 않게 조금 겹쳐 나눈다
+  function photoCuts(w, h, max) {
+    const long = h > w * 2.4, n = long ? Math.min(Math.max(1, max || 4), Math.ceil((h - w * 0.2) / (w * 1.8))) : 1;
+    const lap = n > 1 ? w * 0.2 : 0, ph = (h + lap * (n - 1)) / n, out = [];
+    for (let i = 0; i < n; i++) {
+      const k = Math.min(1, PHOTO_SIDE / Math.max(w, ph));
+      out.push({ y: Math.round(i * (ph - lap)), h: Math.round(ph), dw: Math.max(1, Math.round(w * k)), dh: Math.max(1, Math.round(ph * k)) });
+    }
+    return out;
+  }
+  // 찍은 날: 파일 이름(20261221_190201.jpg, Screenshot_20261221-...)이나 사진 머리의 촬영 시각
+  function photoDay(name, head, today) {
+    const fit = (m) => { const d = m ? m[1] + '-' + m[2] + '-' + m[3] : '', t = d ? Date.parse(d + 'T00:00:00Z') : NaN; return d && !isNaN(t) && new Date(t).toISOString().slice(0, 10) === d && d <= today && d >= addDays(today, -800) ? d : ''; };
+    return fit(/(?:^|\D)(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)(?=\D|$)/.exec(String(name || ''))) || fit(/(20\d\d):(\d\d):(\d\d) \d\d:\d\d:\d\d/.exec(String(head || '')));
+  }
+  // 실내 자전거 계기판 거리는 바퀴 둘레로 셈한 값이라 달린 거리(주간 유산소 km)에 더하지 않고 메모에 둔다
+  const STILL_BIKE = /스피닝|실내\s*자전거|실내\s*사이클|사이클\s*\(실내/;
+  // o: { text, today, canon(이름), known(이름), unitOf(이름), lastKg(이름): 지난번 가장 무거운 세트, photo: 사진에서 읽은 것이면 true(글은 ai.seen) }
   function fromAi(ai, o) {
     ai = ai || {}; o = o || {};
-    const text = String(o.text || ''), today = o.today || todayKST();
+    const text = [o.photo ? ai.seen : '', o.text].filter((s) => typeof s === 'string' && s.trim()).join('\n'), today = o.today || todayKST();
     const canon = o.canon || ((n) => n), known = o.known || (() => false), unitFor = o.unitOf || (() => 'kg'), lastKg = o.lastKg || (() => 0);
     // 단위를 안 적었고 평소 파운드로 적는 종목이면, 지난번 무게에 가까운 쪽으로 본다(지난번 90lb 에 「45」면 45kg)
     const guessUnit = (name, sets) => {
@@ -260,7 +287,8 @@
       const far = (kg) => Math.abs(Math.log(kg / last));
       return far(top) < far(fromLb(top)) ? 'kg' : 'lb';
     };
-    const nums = textNumbers(text);
+    const nums = textNumbers(text), secs = o.photo ? textSecs(text) : [];
+    const timeOk = (sec) => !o.photo || !sec || nums.has(Math.round(sec / 60)) || secs.some((v) => Math.abs(v - sec) <= 60); // 사진은 시간도 읽은 글과 맞춰 본다
     // 헤비처럼 「세트 1: 60 kg x 10」 줄로 된 글이면 코드가 읽은 값이 맞다
     const hv = parseHevy(text), hvSets = hv.exercises.reduce((a, e) => a + e.sets.length, 0);
     const numbered = text.split('\n').filter((l) => /^\s*[\p{L}.]+\s*(?:\d+|[A-Z])\s*(?:[[(][^\])]*[\])])?\s*[:：]/u.test(l)).length;
@@ -280,9 +308,11 @@
       x.guess = guessUnit(name, list);
       for (const s of list) {
         const u = s.unit === 'lb' || s.unit === 'kg' ? s.unit : x.guess || 'kg';
-        const w = pos(s.weight), reps = pos(s.reps) ? Math.round(s.reps) : null, sec = Math.round((pos(s.min) || 0) * 60 + (pos(s.sec) || 0)) || null, km = pos(s.km);
+        const w = pos(s.weight), reps = pos(s.reps) ? Math.round(s.reps) : null, sec = Math.round((pos(s.min) || 0) * 60 + (pos(s.sec) || 0)) || null;
+        let km = pos(s.km);
+        if (o.photo && km && sec && STILL_BIKE.test(name)) { x.note = [x.note, '계기판 거리 ' + round2(km) + 'km'].filter(Boolean).join(', ').slice(0, 200); km = null; }
         if (w && !x.u) x.u = u;
-        const ok = (!w || nums.has(w)) && (!reps || nums.has(reps)) && (!km || nums.has(km) || /미터|meter|\d\s*m\b|마일|mile/i.test(text));
+        const ok = (!w || nums.has(w)) && (!reps || nums.has(reps)) && (!km || nums.has(km) || /미터|meter|\d\s*m\b|마일|mile|\bmi\b/i.test(text)) && timeOk(sec);
         const one = { kg: w ? (u === 'lb' ? fromLb(w) : round2(w)) : null, reps, sec, km, type: s.warmup ? 'w' : 'n', ok };
         for (let i = Math.min(20, Math.max(1, Math.round(+s.times) || 1)); i > 0 && x.sets.length < 40; i--) x.sets.push({ ...one });
       }
@@ -297,6 +327,7 @@
     const x = ai.extra || {};
     out.km = pos(x.km); out.min = pos(x.min) ? Math.round(x.min) : null; out.steps = pos(x.steps) ? Math.round(x.steps) : null;
     out.unread = (Array.isArray(ai.unread) ? ai.unread : []).map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10).map((s) => s.slice(0, 120));
+    out.seen = o.photo ? String(ai.seen || '').trim().slice(0, 4000) : '';
     return out;
   }
 
@@ -1677,9 +1708,9 @@
   }
 
   return {
-    VERSION: '0.9.1', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.9.2', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
-    parseHevy, parseHevyDate, parseSetLine, textNumbers, fromAi,
+    parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, photoCuts, photoDay, STILL_BIKE,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
     partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf,
     matchGoal, canonicalName, nz, eqTag,

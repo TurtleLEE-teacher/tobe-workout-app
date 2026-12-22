@@ -296,12 +296,12 @@
   function html() {
     const R = S.rec;
     const title = R.mode === 'edit' ? ui.mdLabel(R.date) + ' 고치기' : '운동 기록';
-    if (!R.exs.length) return '<div class="top"><h1>' + esc(title) + '</h1></div>' + aiNoteHtml() + overHtml() + startHtml();
+    if (!R.exs.length) return '<div class="top"><h1>' + esc(title) + '</h1></div>' + aiNoteHtml() + machineHtml() + overHtml() + startHtml();
     const st = statsOf();
     let h = '<div class="top"><h1>' + esc(title) + '</h1>' + (R.mode === 'edit' ? '' : '<input class="inp sm dateinp" type="date" data-rin="date" value="' + esc(R.date) + '" max="' + core.todayKST() + '" aria-label="날짜">') + '</div>';
     h += '<div class="recsum small muted num">' + R.exs.length + '종목, 완료 ' + st.sets + '세트' + (st.vol ? ', 볼륨 ' + core.fmtInt(Math.round(st.vol)) + 'kg' : '') + '</div>';
-    h += aiNoteHtml() + overHtml() + R.exs.map(exCardHtml).join('');
-    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button>' + (S.ai && R.mode === 'new' ? '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">글로 더하기</button></div>' : '') + '</div>';
+    h += aiNoteHtml() + machineHtml() + overHtml() + R.exs.map(exCardHtml).join('');
+    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button>' + (S.ai && R.mode === 'new' ? '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">글이나 사진으로 더하기</button></div>' : '') + '</div>';
     h += extrasCardHtml();
     h += '<div class="card"><label class="field" style="margin:0"><span>메모</span><textarea class="inp short" data-rin="note" placeholder="컨디션, 특이사항">' + esc(R.note) + '</textarea></label></div>';
     h += saveBarHtml();
@@ -309,7 +309,7 @@
   }
   function rerender() { ui.render(); renderTimer(); }
 
-  // ---------- 글로 적기: AI 가 읽은 값을 입력에 채운다 (0.7.0) ----------
+  // ---------- 글이나 사진으로 적기: AI 가 읽은 값을 입력에 채운다 (0.7.0, 0.9.2) ----------
   const inDict = (n) => !!(ex().find(n) || S.myEx.some((x) => x.n === n));
   const known = (n) => inDict(n) || !!lastOf(n, '9999-12-31', true);
   const lastKg = (n) => { const p = lastOf(n, '9999-12-31', true); return p ? Math.max(0, ...p.sets.map((s) => +s.kg || 0)) : 0; };
@@ -322,11 +322,16 @@
     return m;
   }
   // 못 채우면 까닭을 돌려준다
-  function fill(p, raw) {
+  const NO_NAME = '유산소 기구'; // 계기판만 찍혀 기구를 모를 때 AI 가 쓰는 이름(server/worker.js 의 사진 규칙 5)
+  let picShow = []; // 올린 사진(작게). 숫자를 견주어 보라고 화면에만 두고 저장하지 않는다
+  function fill(p, raw, pics) {
     const R = S.rec;
     if (R.mode === 'edit') return '고치던 기록이 있어요. 먼저 저장하거나 그만둬 주세요.';
     if (R.exs.length && p.date && p.date !== R.date) return ui.mdLabel(R.date) + ' 기록을 하던 중이에요. 먼저 저장하거나 버려 주세요.';
+    let shot = '';
     if (p.date) R.date = p.date;
+    else if (pics && pics.day && !R.exs.length && R.date === core.todayKST() && pics.day !== R.date) R.date = shot = pics.day; // 화면에 날짜가 없으면 사진을 찍은 날
+    const other = pics && pics.day && !p.date && pics.day !== R.date ? pics.day : ''; // 하던 기록에 다른 날 찍은 사진을 더할 때
     const odd = [], empty = [], fresh = [], unit = [];
     for (const x of p.exercises) {
       const m = modeFor(x.name, x), meta = metaOf(x.name);
@@ -345,7 +350,7 @@
       }
       if (!e.sets.length) { e.sets.push(newSet('n')); empty.push(e.name); }
       if (x.note) e.note = [e.note, x.note].filter(ui.nonEmpty).join(' / ');
-      if (!x.known && !fresh.includes(e.name)) fresh.push(e.name);
+      if (!x.known && e.name !== NO_NAME && !fresh.includes(e.name)) fresh.push(e.name);
       if (x.guess) unit.push(e.name + ' ' + x.guess);
     }
     if (p.futsal) R.futsal = true;
@@ -354,18 +359,37 @@
     if (p.time) R.time = p.time;
     if (p.hevyUrl) R.url = p.hevyUrl;
     R.over = !!p.hevy; // 헤비 글은 그날 전체라 바꾸기, 말로 쓴 글은 더하기가 기본
-    R.ai = { odd, empty, fresh, unit, unread: p.unread, raw: String(raw || '').slice(0, 6000) };
+    picShow = pics ? pics.thumbs : [];
+    const lost = R.exs.some((e) => e.name === NO_NAME) ? p.unread.filter((x) => !/기구/.test(x)) : p.unread; // 기구는 아래 「어떤 기구예요?」 카드가 묻는다
+    R.ai = { odd, empty, fresh, unit, unread: lost, raw: [p.seen, raw].filter(ui.nonEmpty).join('\n').slice(0, 6000), photo: !!pics, shot, other };
     R.act = {};
     saveDraft();
     return '';
+  }
+  // 계기판만 찍어 기구 이름을 모를 때 한 번 눌러 고른다(최근에 한 유산소부터)
+  const machines = () => [...new Set(recentNames().filter((n) => ex().find(n) && metaOf(n).p === '유산소').concat(['스피닝 (실내 자전거)', '트레드밀 (러닝머신)', '로잉 머신', '일립티컬 트레이너', '천국의 계단']))].slice(0, 6);
+  function machineHtml() {
+    if (!S.rec.ai || !S.rec.exs.some((e) => e.name === NO_NAME)) return '';
+    return '<div class="card"><h2>어떤 기구예요?</h2><div class="small muted">사진에 기구 이름이 없어요. 하나 골라 주세요.</div><div class="recent" style="margin-top:12px">' + machines().map((n) => '<button data-act="aimachine" data-v="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div></div>';
+  }
+  function setMachine(n) {
+    const R = S.rec, e = R.exs.find((x) => x.name === NO_NAME), m = metaOf(n);
+    if (!e) return;
+    e.name = m.n; e.p = m.p; e.m = m.m;
+    if (core.STILL_BIKE.test(e.name)) for (const s of e.sets) if (toNum(s.km) > 0 && toNum(s.min) > 0) { e.note = [e.note, '계기판 거리 ' + s.km + 'km'].filter(ui.nonEmpty).join(', '); s.km = ''; }
+    saveDraft();
   }
   function aiNoteHtml() {
     const R = S.rec, A = R.ai;
     if (!A) return '';
     const row = (t, list) => (list && list.length ? '<div class="small warn" style="margin-top:8px">' + t + ': ' + esc(list.join(', ')) + '</div>' : '');
-    return '<div class="card"><h2>AI가 채웠어요</h2><div class="small muted">맞는지 보고 아래 「끝내고 저장」을 눌러 주세요.</div>' +
-      row('글에 없는 숫자라 체크를 꺼 뒀어요', A.odd) + row('횟수나 시간이 비어 있어요', A.empty) + row('단위가 없어 지난번 무게를 보고 정했어요', A.unit) + row('처음 보는 종목이에요', A.fresh) + row('못 읽은 글이에요', (A.unread || []).map((x) => '「' + x + '」')) +
-      '<details class="fold" style="margin-top:8px"><summary><span class="small">적은 글</span></summary><div class="small muted airaw">' + esc(A.raw) + '</div></details></div>';
+    const pic = A.photo;
+    return '<div class="card"><h2>' + (pic ? '사진을 읽었어요' : 'AI가 채웠어요') + '</h2><div class="small muted">' + (pic ? '사진과 숫자가 맞는지 보고' : '맞는지 보고') + ' 아래 「끝내고 저장」을 눌러 주세요.</div>' +
+      (pic && picShow.length ? '<div class="aipics">' + picShow.map((s) => '<div' + (s.tall ? ' class="tall"' : '') + '><img src="' + s.src + '" alt="올린 사진"></div>').join('') + '</div>' : '') +
+      (A.shot ? '<div class="small warn" style="margin-top:8px">사진을 찍은 ' + esc(ui.mdLabel(A.shot)) + ' 기록으로 넣었어요. 다른 날이면 날짜를 고쳐 주세요</div>' : '') +
+      (A.other ? '<div class="small warn" style="margin-top:8px">' + esc(ui.mdLabel(A.other)) + '에 찍은 사진인데 ' + esc(ui.mdLabel(R.date)) + ' 기록에 넣었어요. 날짜가 맞는지 봐 주세요</div>' : '') +
+      row(pic ? '사진에서 확실하지 않은 숫자라 체크를 꺼 뒀어요' : '글에 없는 숫자라 체크를 꺼 뒀어요', A.odd) + row('횟수나 시간이 비어 있어요', A.empty) + row('단위가 없어 지난번 무게를 보고 정했어요', A.unit) + row('처음 보는 종목이에요', A.fresh) + row(pic ? '넣지 않은 것이에요' : '못 읽은 글이에요', (A.unread || []).map((x) => '「' + x + '」')) +
+      '<details class="fold" style="margin-top:8px"><summary><span class="small">' + (pic ? '사진에서 읽은 글' : '적은 글') + '</span></summary><div class="small muted airaw">' + esc(A.raw) + '</div></details></div>';
   }
   // 그날 기록이 이미 있으면 바꿀지 더할지 고른다
   function overHtml() {
@@ -552,6 +576,7 @@
     }
     if (a === 'rover') { R.over = !!ds.v; saveDraft(); rerender(); return true; }
     if (a === 'rmore') { R.more = true; rerender(); return true; }
+    if (a === 'aimachine') { setMachine(ds.v); rerender(); return true; }
     if (a === 'rfinish') { await finish(false); return true; }
     if (a === 'rdoneall') {
       for (const e of R.exs) { const p = prevOf(e); e.sets.forEach((s, i) => { if (!s.done && hasValue(s)) { fillFromPrev(e, i, p); if (setReady(e, s)) s.done = true; } }); }

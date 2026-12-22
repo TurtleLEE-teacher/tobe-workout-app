@@ -22,6 +22,17 @@
     try { await SH.share({ title: '운동멱살', dialogTitle: '그림 공유', files: [r.uri] }); } catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
     return true;
   }
+  // 「사진 찍기」(0.9.2)로 찍은 임시 파일을 지운다. 캐퍼시터가 앱 전용 폴더 Pictures 에 JPEG_….jpg 로 남긴다
+  async function dropShots() {
+    const FS = plugin('Filesystem');
+    if (!FS) return 0;
+    let n = 0;
+    try {
+      const r = await FS.readdir({ path: 'Pictures', directory: 'EXTERNAL' });
+      for (const f of (r && r.files) || []) if (/^JPEG_.*\.jpg$/i.test(f.name || '')) { await FS.deleteFile({ path: 'Pictures/' + f.name, directory: 'EXTERNAL' }); n++; }
+    } catch (e) { /* 찍은 적 없음 */ }
+    return n;
+  }
   function onBack(fn) { const A = plugin('App'); if (A) A.addListener('backButton', fn); }
   function exit() { const A = plugin('App'); if (A) A.exitApp(); }
   function openUrl(u) { const B = plugin('Browser'); if (B) return B.open({ url: u }); root.open(u, '_blank', 'noopener'); return null; }
@@ -38,5 +49,5 @@
   // 앱을 다시 열었을 때(백그라운드에서 돌아옴)
   function onResume(fn) { const A = plugin('App'); if (A) A.addListener('resume', fn); }
 
-  WM.native = { isNative, saveText, shareImage, onBack, exit, openUrl, closeUrl, onUrl, appInfo, onResume };
+  WM.native = { isNative, saveText, shareImage, dropShots, onBack, exit, openUrl, closeUrl, onUrl, appInfo, onResume };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
