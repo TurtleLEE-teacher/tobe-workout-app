@@ -8,6 +8,7 @@ const { pathToFileURL } = require('url');
 
 const root = path.resolve(__dirname, '..');
 const core = require(path.join(root, 'www', 'js', 'core.js'));
+const NT = require(path.join(root, 'www', 'js', 'nt.js'));
 const { createFakeNotion } = require('./fake_notion.js');
 const { build } = require(path.join(root, 'tools', 'build.js'));
 
@@ -612,7 +613,7 @@ let worker = null;
 function newEnv(extra) { return { APP_KEY: 'test-key-1', NOTION_TOKEN: 'test-token-1', NOTION_MAP: JSON.stringify(map), RETRY_MS: 1, ...(extra || {}) }; }
 async function loadWorker() {
   if (worker) return worker;
-  globalThis.WM_CORE = core;
+  globalThis.WM_CORE = core; globalThis.WM_NT = NT;
   worker = (await import(pathToFileURL(path.join(root, 'server', 'worker.js')).href)).default;
   return worker;
 }
@@ -821,11 +822,147 @@ test('Worker: 잘못된 save 요청', async () => {
   } finally { globalThis.fetch = realFetch; }
 });
 
+// ============ 14-2. 노션으로 연결 (0.8.0) ============
+const linkEnv = (extra) => newEnv({ NOTION_CLIENT_ID: 'cid', NOTION_CLIENT_SECRET: 'csec', NOTION_STATE_KEY: 'state-key-for-test', OWNER_NOTION_ID: '1111-owner', NOTION_OPEN_AT: '2026-01-01T00:00:00+09:00', ...(extra || {}) });
+// 노션 OAuth 흉내: token, revoke
+function fakeOauth(userId, over) {
+  const calls = [];
+  globalThis.fetch = async (u, init) => {
+    const what = String(u).split('/oauth/')[1]; calls.push({ what, body: JSON.parse(init.body), auth: init.headers.Authorization });
+    if (what === 'token') return new Response(JSON.stringify({ access_token: 'tok_'.padEnd(30, 'a'), refresh_token: 'ref_'.padEnd(30, 'b'), workspace_name: '내 노션', owner: { type: 'user', user: { object: 'user', id: userId } }, ...(over || {}) }), { status: over && over.error ? 400 : 200 });
+    return new Response('{}', { status: 200 });
+  };
+  return calls;
+}
+const get = (w, env, p) => w.fetch(new Request('https://wm.test' + p), env);
+async function login(w, env, m, user, q) {
+  const kp = await NT.box.pair(crypto.subtle);
+  const s = await get(w, env, '/notion/start?k=' + kp.pub + '&m=' + m + (q || ''));
+  const loc = new URL(s.headers.get('location')), calls = fakeOauth(user);
+  const r = await get(w, env, '/notion/callback?code=c1&state=' + encodeURIComponent(loc.searchParams.get('state')));
+  const text = r.status === 200 ? await r.text() : '', back = r.headers.get('location') || '';
+  const blob = (/[?&]d=([A-Za-z0-9_.-]+)/.exec(back) || /var d="([A-Za-z0-9_.-]+)"/.exec(text) || [])[1] || '';
+  return { kp, start: s, loc, calls, r, text, back, blob, open: () => NT.box.open(crypto.subtle, kp.jwk, blob) };
+}
+test('노션 연결: 잠근 값은 짝 열쇠로만 풀린다', async () => {
+  const a = await NT.box.pair(crypto.subtle), b = await NT.box.pair(crypto.subtle);
+  assert.match(a.pub, /^[A-Za-z0-9_-]{87}$/);
+  const blob = await NT.box.seal(crypto, a.pub, { token: '값', n: 1 });
+  assert.match(blob, /^[A-Za-z0-9_.-]+$/);
+  eq(await NT.box.open(crypto.subtle, a.jwk, blob), { token: '값', n: 1 });
+  await assert.rejects(NT.box.open(crypto.subtle, b.jwk, blob));
+});
+test('노션 연결: start 는 노션 허용 화면으로 보내고, 틀린 요청은 막는다', async () => {
+  const w = await loadWorker();
+  try {
+    const x = await login(w, linkEnv(), 'web', 'someone');
+    assert.equal(x.start.status, 302); assert.equal(x.loc.origin + x.loc.pathname, 'https://api.notion.com/v1/oauth/authorize');
+    assert.equal(x.loc.searchParams.get('redirect_uri'), 'https://wm.test/notion/callback'); assert.equal(x.loc.searchParams.get('owner'), 'user');
+    assert.equal((await get(w, linkEnv(), '/notion/start?k=short&m=web')).status, 400);
+    assert.equal((await get(w, linkEnv(), '/notion/start?k=' + x.kp.pub + '&m=evil')).status, 400);
+    assert.equal((await get(w, newEnv(), '/notion/start?k=' + x.kp.pub + '&m=web')).status, 503);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('노션 연결: 다른 사람은 자기 토큰을, 운영자는 연결 키를 받는다', async () => {
+  const w = await loadWorker(), env = linkEnv();
+  try {
+    const u = await login(w, env, 'web', 'someone'), p = await u.open();
+    assert.equal(p.kind, 'token'); assert.match(p.token, /^tok_/); assert.equal(p.ws, '내 노션'); assert.equal(p.key, undefined);
+    assert.ok(!u.text.includes('tok_') && !u.text.includes('ref_')); // 화면에 토큰이 그대로 나오지 않는다
+    eq(u.calls.map((c) => c.what), ['token']); assert.equal(u.calls[0].body.redirect_uri, 'https://wm.test/notion/callback');
+    const o = await login(w, env, 'app', '1111owner'), q = await o.open(); // 대시가 있든 없든 같은 사람
+    eq(q, { kind: 'key', key: env.APP_KEY }); eq(o.calls.map((c) => c.what), ['token', 'revoke']);
+    assert.ok(o.back.startsWith('kr.turtlelee.tobeworkout://notion?d=')); assert.ok(!o.back.includes(env.APP_KEY));
+    assert.equal((await (await login(w, env, 'web', '1111-owner', '&as=me')).open()).kind, 'token');
+    const g = await login(w, linkEnv({ OWNER_NOTION_ID: undefined }), 'web', 'someone');
+    assert.equal((await g.open()).kind, 'token'); // 운영자 id 설정이 없으면 아무도 운영자가 아니다
+    const n = await login(w, linkEnv({ OWNER_NOTION_ID: undefined }), 'web', undefined);
+    assert.equal((await n.open()).kind, 'token'); // 사용자 id 를 못 받아도 운영자로 보지 않는다
+  } finally { globalThis.fetch = realFetch; }
+});
+test('노션 연결: 여는 날 전에는 운영자만, 받은 토큰은 바로 없앤다', async () => {
+  const w = await loadWorker(), env = linkEnv({ NOTION_OPEN_AT: '2099-01-01T00:00:00+09:00' });
+  try {
+    const u = await login(w, env, 'app', 'someone');
+    assert.equal(u.back, 'kr.turtlelee.tobeworkout://notion?e=wait'); eq(u.calls.map((c) => c.what), ['token', 'revoke']);
+    const v = await login(w, env, 'web', 'someone'); assert.equal(v.blob, ''); assert.match(v.text, /12월 29일에 열려요/);
+    assert.equal((await (await login(w, env, 'web', '1111-owner')).open()).kind, 'key');
+  } finally { globalThis.fetch = realFetch; }
+});
+test('노션 연결: 고친 state, 지난 state, 취소, 실패', async () => {
+  const w = await loadWorker(), env = linkEnv();
+  try {
+    const x = await login(w, env, 'app', 'someone'), st = x.loc.searchParams.get('state');
+    const [p, sig] = st.split('.'), o = JSON.parse(Buffer.from(p, 'base64url').toString());
+    const forged = Buffer.from(JSON.stringify({ ...o, m: 'web' })).toString('base64url') + '.' + sig;
+    assert.equal((await get(w, env, '/notion/callback?code=c&state=' + forged)).status, 400);
+    assert.equal((await get(w, linkEnv({ NOTION_STATE_KEY: 'other' }), '/notion/callback?code=c&state=' + st)).status, 400);
+    const now = Date.now; Date.now = () => now() + 30 * 60e3;
+    try { assert.equal((await get(w, env, '/notion/callback?code=c&state=' + st)).status, 400); } finally { Date.now = now; }
+    assert.equal((await get(w, env, '/notion/callback?error=access_denied&state=' + st)).headers.get('location'), 'kr.turtlelee.tobeworkout://notion?e=cancel');
+    fakeOauth('someone', { access_token: undefined, error: 'invalid_grant' });
+    assert.equal((await get(w, env, '/notion/callback?code=bad&state=' + st)).headers.get('location'), 'kr.turtlelee.tobeworkout://notion?e=fail');
+  } finally { globalThis.fetch = realFetch; }
+});
+test('노션 연결: 웹 중계는 우리 화면에서 온 정한 길만 넘긴다', async () => {
+  const w = await loadWorker(), env = linkEnv(), seen = [];
+  globalThis.fetch = async (u, init) => { seen.push([init.method, u, init.headers.Authorization]); return new Response('{"ok":1}', { status: 200 }); };
+  const px = (b, h) => w.fetch(new Request('https://wm.test/notion/proxy', { method: 'POST', headers: { origin: 'https://wm.test', 'x-notion-token': 'tok_'.padEnd(30, 'a'), ...(h || {}) }, body: JSON.stringify(b) }), env).then((r) => r.status);
+  const id = '0'.repeat(32);
+  try {
+    assert.equal(await px({ method: 'POST', path: '/databases/' + id + '/query', body: {} }), 200);
+    assert.equal(await px({ method: 'PATCH', path: '/pages/' + id, body: {} }), 200);
+    assert.equal(seen.length, 2); assert.equal(seen[0][1], 'https://api.notion.com/v1/databases/' + id + '/query');
+    assert.equal(await px({ method: 'POST', path: '/search', body: {} }, { origin: 'https://evil.test' }), 403);
+    for (const b of [{ method: 'DELETE', path: '/blocks/' + id }, { method: 'GET', path: '/users' }, { method: 'POST', path: '/search/../users' }, { method: 'GET', path: '@evil.test/' }]) assert.equal(await px(b), 400, b.path);
+    assert.equal(await px({ method: 'POST', path: '/search' }, { 'x-notion-token': 'x' }), 400);
+    assert.equal(seen.length, 2);
+  } finally { globalThis.fetch = realFetch; }
+});
+// 사용자 표: 앱이 만든 표에 쓰고 다시 읽는다
+const goNotion = (fake) => async (env, method, p, body) => { const r = await fake.fetch('https://api.notion.com/v1' + p, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: {} }); const j = await r.json(); if (!r.ok) throw new Error(r.status + ' ' + j.message); return j; };
+test('사용자 표: 만들고, 알아보고, 쓰고, 다시 읽으면 같다', async () => {
+  const fake = createFakeNotion({}), call2 = goNotion(fake), nt = NT.create(core, call2, (s, m) => new Error(m));
+  const d = NT.mapDb(await call2(null, 'POST', '/databases', NT.newDb('top-1'))), w = d.map.props.workouts;
+  assert.equal(d.name, '운동 기록'); assert.equal(d.score, 10); assert.equal(w.title, '이름'); assert.equal(w.detail, '세부 기록');
+  eq(Object.keys(NT.newDb('x').properties).sort(), core.NOTION_CSV_HEAD.slice().sort()); // 템플릿, CSV 와 같은 속성
+  const day = { date: '2026-12-22', time: '', title: '', note: '허리 조심\n컨디션 좋음', hevyUrl: '', futsal: false, cardio: { min: 20, sec: 0, km: 3.2, steps: 0 }, exercises: [mkEx('스쿼트 (바벨)', [set(60, 5), set(100, 5)]), mkEx('풀 업', [set(null, 10), set(null, 8)])] };
+  const rec = { ...core.toDayRecord(day, { goalNames: [] }), exercises: day.exercises };
+  assert.equal((await nt.save({}, d.map, { mode: 'preview', record: rec })).exists, false);
+  const c = await nt.save({}, d.map, { mode: 'commit', record: rec }); assert.equal(c.created, true); eq(c.newGoals, []);
+  const page = [...fake.pages.values()][0], p = page.properties, txt = (k) => p[k].rich_text.map((t) => t.plain_text).join('');
+  assert.equal(p['이름'].title[0].plain_text, '12월 22일 운동'); assert.equal(p['날짜'].date.start, '2026-12-22');
+  assert.equal(p['세트 수'].number, 4); assert.equal(p['볼륨(kg)'].number, 800); assert.equal(p['유산소(km)'].number, 3.2);
+  assert.equal(txt('메모'), '허리 조심\n컨디션 좋음'); assert.ok(!/◦|허리/.test(txt('세부 기록'))); assert.match(txt('종목'), /스쿼트/);
+  eq((await nt.save({}, d.map, { mode: 'preview', record: rec })).diffs, []);
+  const back = (await nt.records({}, d.map, '2026-12-01', ''))[0];
+  assert.equal(back.memo, '허리 조심\n컨디션 좋음'); eq(Object.values(back.sets).map((s) => s.map(([k, r]) => [k || 0, r])), [[[60, 5], [100, 5]], [[0, 10], [0, 8]]]); eq(back.cardio, { min: 20, km: 3.2 });
+  // 노션에서 바꾼 제목은 지킨다
+  p['이름'] = { type: 'title', title: [{ plain_text: '내 제목' }] };
+  await nt.save({}, d.map, { mode: 'commit', record: { ...rec, note: '' } });
+  assert.equal(p['이름'].title[0].plain_text, '내 제목'); assert.equal(p['메모'].rich_text.length, 0);
+  // 지우기, 되살리기
+  const gone = await nt.remove({}, d.map, '2026-12-22'); assert.equal(gone.length, 1); eq(await nt.records({}, d.map, '', ''), []);
+  await nt.restore({}, gone); assert.equal((await nt.records({}, d.map, '', '')).length, 1);
+});
+test('사용자 표: 끊었다 다시 연결하면 전에 쓰던 표를 번호로 먼저 찾는다', () => {
+  const s = fs.readFileSync(path.join(root, 'www', 'js', 'my.js'), 'utf8'), l = fs.readFileSync(path.join(root, 'www', 'js', 'link.js'), 'utf8');
+  assert.ok(s.indexOf('WM.link.getDb(tok, last)') > 0 && s.indexOf('WM.link.getDb(tok, last)') < s.indexOf('WM.link.makeDb(tok)'));
+  assert.match(l, /findDbs, getDb, makeDb/);
+});
+test('사용자 표: 다른 표(식단, 할 일)는 운동 기록 표로 보지 않는다', () => {
+  const db = (o) => ({ id: 'x', title: [], properties: Object.fromEntries(Object.entries(o).map(([k, type]) => [k, { type }])) });
+  assert.equal(NT.mapDb(db({ 이름: 'title', 날짜: 'date', 칼로리: 'number', 메모: 'rich_text' })), null);
+  assert.equal(NT.mapDb(db({ 이름: 'title', 날짜: 'date', '세부 기록': 'rich_text' })), null);
+  const m = NT.mapDb(db({ 제목: 'title', 날짜: 'date', '세부 기록': 'rich_text', 부위: 'multi_select' }));
+  assert.equal(m.map.props.workouts.title, '제목'); assert.equal(m.map.props.workouts.memo, undefined);
+});
+
 // ============ 15. build 와 dist/worker.js ============
 test('build: dist/worker.js 를 만들고 GET / 이 index.html 을 준다', async () => {
   const r = build(root);
   assert.ok(fs.existsSync(r.file)); assert.ok(r.assets.includes('/index.html') && r.assets.includes('/js/core.js') && r.assets.includes('/js/app.js') && r.assets.includes('/css/app.css'));
-  for (const f of ['exdb', 'rec', 'cal', 'my', 'native']) assert.ok(r.assets.includes('/js/' + f + '.js'), f);
+  for (const f of ['exdb', 'nt', 'link', 'rec', 'cal', 'my', 'native']) assert.ok(r.assets.includes('/js/' + f + '.js'), f);
   const mod = (await import(pathToFileURL(r.file).href + '?t=' + Date.now())).default;
   const env = newEnv();
   const home = await mod.fetch(new Request('https://wm.test/'), env);
@@ -1211,7 +1348,7 @@ test('native: 웹판에서는 공유 그림도 false', async () => {
 });
 test('처리방침: 체중, 알림, 공유 그림, 의견 메일을 적고 서버로 보내지 않는다고 밝힌다', () => {
   const p = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', 'v1.6', 'Version 1.6', '연결 키가 없으면', 'Without a key']) assert.ok(p.includes(w) || (w === '연결 키가 없으면' && p.includes('키가 없으면 앱은')), w);
+  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', '버전 v1.7', 'Version 1.7', '시행일 2026-12-29', 'effective 2026-12-29', '누르지 않으면 아무것도 보내지 않습니다', 'This is off until you tap', '체중과 체성분은 보내지 않습니다', 'Body weight and body composition are never sent']) assert.ok(p.includes(w), w);
 });
 
 // ============ 19. 0.7.0: 글로 적기 (클로드 AI) (2026-12-22) ============
@@ -1287,7 +1424,7 @@ test('Worker: /api/parse 는 앱 키와 AI 키가 있어야 하고, 앞 모델�
 });
 test('처리방침: 글로 적기는 연결 키가 있는 폰에서만 AI 로 보낸다고 밝힌다', () => {
   const s = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  assert.ok(/글로 적기/.test(s) && /Anthropic, PBC/.test(s) && /키가 없으면 이 기능이 보이지 않고/.test(s) && /AI text entry above/.test(s));
+  assert.ok(/글로 적기/.test(s) && /Anthropic, PBC/.test(s) && /키가 없으면\(「노션으로 연결」을 쓴 폰도\) 이 기능이 보이지 않고/.test(s) && /AI text entry above/.test(s));
 });
 
 // ============ 실행 ============

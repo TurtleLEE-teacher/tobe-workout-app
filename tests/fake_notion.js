@@ -20,10 +20,12 @@ function createFakeNotion(dbIds) {
   const calls = [];
   const state = { n: 0, rateLimit: 0, failAll: 0 };
   const known = new Set(Object.values(dbIds));
+  const uid = (c) => (c + (++state.n).toString(16)).padStart(32, '0'); // 진짜 노션처럼 32자리(웹 중계가 모양을 본다)
+  const dbs = new Map(), tops = []; // 사용자 표(0.8.0): 앱이 만든 데이터베이스와 맨 위 페이지
   const res = (obj, status) => new Response(JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
 
   function addPage(db, props) {
-    const id = 'pg-' + (++state.n).toString().padStart(4, '0');
+    const id = uid('a');
     const properties = {};
     for (const k of Object.keys(props || {})) properties[k] = toResponseProp(props[k]);
     const page = { object: 'page', id, url: 'https://www.notion.so/' + id, parent: { database_id: db }, properties };
@@ -54,10 +56,10 @@ function createFakeNotion(dbIds) {
     if (state.rateLimit > 0) { state.rateLimit--; return res({ message: 'rate limited' }, 429); }
     if (state.failAll > 0) return res({ message: 'boom' }, 500);
     let m;
-    if ((m = /^\/databases\/([^/]+)$/.exec(path)) && init.method === 'GET') return known.has(m[1]) ? res({ object: 'database', id: m[1] }) : res({ message: 'not found' }, 404);
+    if ((m = /^\/databases\/([^/]+)$/.exec(path)) && init.method === 'GET') return dbs.has(m[1]) ? res(dbs.get(m[1])) : known.has(m[1]) ? res({ object: 'database', id: m[1] }) : res({ message: 'not found' }, 404);
     if ((m = /^\/databases\/([^/]+)\/query$/.exec(path)) && init.method === 'POST') {
       if (!known.has(m[1])) return res({ message: 'not found' }, 404);
-      let rows = [...pages.values()].filter((p) => p.parent.database_id === m[1]);
+      let rows = [...pages.values()].filter((p) => p.parent.database_id === m[1] && !p.archived);
       if (body.filter) rows = rows.filter((p) => test(p, body.filter));
       if (body.sorts && body.sorts[0]) {
         const k = body.sorts[0].property;
@@ -68,6 +70,23 @@ function createFakeNotion(dbIds) {
       const more = from + size < rows.length;
       return res({ object: 'list', results: slice, has_more: more, next_cursor: more ? String(from + size) : null });
     }
+    if (path === '/search' && init.method === 'POST') {
+      const list = body.filter.value === 'database' ? [...dbs.values()] : tops;
+      return res({ object: 'list', results: list, has_more: false, next_cursor: null });
+    }
+    if (path === '/databases' && init.method === 'POST') {
+      const id = uid('d'), properties = {};
+      for (const k of Object.keys(body.properties)) { const type = Object.keys(body.properties[k])[0]; properties[k] = { id: k, name: k, type, [type]: body.properties[k][type] }; }
+      const db = { object: 'database', id, url: 'https://www.notion.so/' + id, title: body.title.map((t) => ({ plain_text: t.text.content })), parent: body.parent, properties };
+      dbs.set(id, db); known.add(id);
+      return res(db);
+    }
+    if (path === '/pages' && init.method === 'POST' && !body.parent.database_id) {
+      if (body.parent.workspace && state.noTop) return res({ message: 'no workspace level' }, 400);
+      const page = { object: 'page', id: uid('b'), parent: body.parent, properties: { title: { type: 'title', title: body.properties.title.title.map((t) => ({ plain_text: t.text.content })) } } };
+      tops.push(page);
+      return res(page);
+    }
     if (path === '/pages' && init.method === 'POST') {
       if (!known.has(body.parent.database_id)) return res({ message: 'bad parent' }, 400);
       return res(addPage(body.parent.database_id, body.properties));
@@ -75,12 +94,13 @@ function createFakeNotion(dbIds) {
     if ((m = /^\/pages\/([^/]+)$/.exec(path)) && init.method === 'PATCH') {
       const page = pages.get(m[1]);
       if (!page) return res({ message: 'not found' }, 404);
+      if (body.archived !== undefined) page.archived = body.archived;
       for (const k of Object.keys(body.properties || {})) page.properties[k] = toResponseProp(body.properties[k]);
       return res(page);
     }
     return res({ message: 'unknown route ' + path }, 404);
   }
-  return { fetch: fetchFake, pages, calls, state, addPage };
+  return { fetch: fetchFake, pages, calls, state, addPage, dbs, tops };
 }
 
 module.exports = { createFakeNotion };
