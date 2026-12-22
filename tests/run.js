@@ -1427,6 +1427,88 @@ test('처리방침: 글로 적기는 연결 키가 있는 폰에서만 AI 로 �
   assert.ok(/글로 적기/.test(s) && /Anthropic, PBC/.test(s) && /키가 없으면\(「노션으로 연결」을 쓴 폰도\) 이 기능이 보이지 않고/.test(s) && /AI text entry above/.test(s));
 });
 
+// ============ 요일별 계획과 실적 (0.9.0) ============
+const PMON = '2026-12-21';
+const pe = (n, s, r, kg) => ({ n, s, r: r || null, kg: kg || null, lo: 8, hi: 12 });
+const PPLAN = { v: 1, src: 'my', at: PMON, days: {
+  1: { k: 'lift', opt: false, x: [pe('스쿼트 (바벨)', 3), pe('라잉 레그 컬 (머신)', 4), pe('레그 익스텐션 (머신)', 3)] },
+  2: { k: 'lift', opt: false, x: [pe('벤치 프레스 (바벨)', 3), pe('인클라인 벤치 프레스 (바벨)', 3), pe('버터플라이 (펙덱)', 3)] },
+  3: { k: 'cardio', t: '풋살', fut: true, opt: false, x: [] },
+  4: { k: 'lift', opt: false, x: [pe('랫 풀다운 (머신)', 4), pe('시티드 로우 (머신)', 4)] },
+  5: { k: 'lift', opt: true, x: [pe('체스트 프레스 (머신)', 3), pe('케이블 크런치', 3)] },
+  6: { k: 'cardio', t: '풋살', fut: true, opt: true, x: [] },
+} };
+const reps = (n, kg, r) => Array.from({ length: n }, () => set(kg, r));
+const pday = (date, exercises, over) => ({ date, time: '19:00', title: 't', note: '', exercises, cardio: null, futsal: false, ...(over || {}) });
+const CHEST = [mkEx('벤치 프레스 (바벨)', reps(3, 70, 5)), mkEx('인클라인 벤치 프레스 (바벨)', reps(3, 50, 10)), mkEx('버터플라이 (펙덱)', reps(3, 18, 10))];
+const LEGS = [mkEx('스쿼트 (바벨)', reps(3, 80, 5)), mkEx('라잉 레그 컬 (머신)', reps(4, 18, 10)), mkEx('레그 익스텐션 (머신)', reps(3, 30, 12))];
+const sesOf = (v, id) => v.ses.find((s) => s.id === id);
+
+test('계획: 월요일 하체를 빠뜨리면 밀린 것으로 드러나고 부위 목표 합이 계획 세트와 같다', () => {
+  const v = core.planWeek(PPLAN, {}, [pday('2026-12-22', CHEST)], PMON, '2026-12-22', {});
+  eq([sesOf(v, 1).st, sesOf(v, 1).owe, sesOf(v, 2).st, sesOf(v, 4).st, sesOf(v, 5).st], ['miss', true, 'good', 'plan', 'plan']);
+  eq([v.p, v.d, v.left, v.n, v.need], [27, 9, 18, 1, 4]);
+  assert.equal(Object.values(v.parts).reduce((a, x) => a + x.p, 0), v.p, '타일 목표의 합 = 이번 주 계획 세트');
+  eq([v.parts['하체'].owe, v.parts['가슴'].p, v.parts['가슴'].opt], [10, 9, 3]);
+});
+test('계획: 오늘 할 것과 빠져도 되는 날은 밀린 것으로 세지 않는다', () => {
+  const v = core.planWeek(PPLAN, {}, [], PMON, '2026-12-27', {});
+  eq([sesOf(v, 5).st, sesOf(v, 6).st], ['off', 'off']);
+  eq(v.owe.map((s) => s.id).sort(), [1, 2, 3, 4]);
+  eq(core.planWeek(PPLAN, {}, [], PMON, PMON, {}).owe, []);
+});
+test('계획: 밀린 하체는 풋살 앞뒤와 운동하는 날을 피해 토요일을 권한다', () => {
+  const v = core.planWeek(PPLAN, {}, [pday('2026-12-22', CHEST)], PMON, '2026-12-22', {});
+  eq(core.planMoves(v, 1).map((m) => [m.dow, m.bad]), [[2, 3], [3, 3], [4, 3], [5, 2], [6, 1], [0, 2]]);
+  assert.equal(core.planBest(v, 1).dow, 6);
+});
+test('계획: 옮기면 그날 계획이 되고 한 주 합은 그대로다', () => {
+  const v = core.planWeek(PPLAN, { mv: { 1: 6 } }, [pday('2026-12-22', CHEST)], PMON, '2026-12-22', {});
+  eq([sesOf(v, 1).date, sesOf(v, 1).moved, sesOf(v, 1).st, v.owe.length, v.p], ['2026-12-26', true, 'plan', 0, 27]);
+  const done = core.planWeek(PPLAN, { mv: { 1: 6 } }, [pday('2026-12-22', CHEST), pday('2026-12-26', LEGS)], PMON, '2026-12-26', {});
+  eq([sesOf(done, 1).st, done.d], ['good', 19]);
+});
+test('계획: 다른 요일에 해도 밀린 계획이 채워지고, 조금 더 한 세트로 앞날 계획이 채워지지 않는다', () => {
+  const more = CHEST.concat(mkEx('덤벨 플라이', reps(2, 12, 10)));
+  const v = core.planWeek(PPLAN, {}, [pday('2026-12-22', more), pday('2026-12-24', LEGS)], PMON, '2026-12-24', {});
+  eq([sesOf(v, 1).at, sesOf(v, 1).owe], ['2026-12-24', false]);
+  assert.equal(sesOf(v, 1).st, 'good');
+  eq([sesOf(v, 5).d, v.extra], [0, 2]);
+  const skip = core.planWeek(PPLAN, { skip: [1] }, [], PMON, '2026-12-22', {});
+  eq([sesOf(skip, 1).st, skip.p, skip.owe.length], ['skip', 17, 0]);
+});
+test('계획: 노션 표 계획은 표의 무게, 앱 계획은 지난 실적으로 무게가 오른다', () => {
+  const e = pe('벤치 프레스 (바벨)', 3, 5, 77.5), past = [{ date: '2026-12-15', sets: reps(3, 80, 12) }];
+  eq([core.planTarget(e, past, 'kg', true).kg, core.planTarget(e, past, 'kg', true).src], [77.5, 'plan']);
+  assert.ok(core.planTarget(e, past, 'kg', false).kg > 80, '모든 세트에서 횟수를 채웠으니 무게가 오른다');
+  assert.equal(core.planTarget(e, [], 'kg', false).kg, 77.5, '실적이 없으면 계획에 적힌 값');
+});
+test('계획 제안: 기록이 적으면 기본 틀, 쌓이면 늘 하던 요일로 짠다', () => {
+  assert.equal(core.planPropose([], '2026-12-22', { parts: ['하체', '가슴', '등'], sets: 10, days: 3 }).src, 'tpl');
+  const BACK = [mkEx('랫 풀다운 (머신)', reps(4, 50, 10)), mkEx('시티드 로우 (머신)', reps(4, 40, 10))], ws = [];
+  for (let i = 1; i <= 6; i++) { const m = core.addDays(PMON, -7 * i); ws.push(pday(m, LEGS), pday(core.addDays(m, 2), CHEST), pday(core.addDays(m, 4), BACK)); }
+  ws.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const p = core.planPropose(ws, '2026-12-22', { parts: ['하체', '가슴', '등'], sets: 10, days: 3 });
+  assert.equal(p.src, 'auto');
+  eq(Object.keys(p.days).map(Number).sort(), [1, 3, 5]);
+  eq([1, 3, 5].map((d) => core.dayTitle(p.days[d])), ['하체', '가슴', '등']);
+});
+test('Worker: /api/goals 가 운동 목표 표의 요일과 세션을 계획으로 준다(가짜 노션)', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = createFakeNotion(map.dbs); globalThis.fetch = fake.fetch;
+  try {
+    const row = (n, s, days, o, kg, sets, r) => fake.addPage(map.dbs.goals, { [GP.title]: text(n), [GP.session]: { select: { name: s } }, [GP.day]: { multi_select: days.map((name) => ({ name })) }, [GP.order]: { number: o }, [GP.unit]: { select: { name: map.values.unit } }, [GP.weight]: { number: kg }, [GP.sets]: { number: sets }, [GP.reps]: { number: r } });
+    row('레그 익스텐션', 'Lower A', ['월'], 2, 30, 3, 12); row('스쿼트', 'Lower A', ['월'], 1, 85, 3, 5);
+    row('풋살', 'Futsal', ['수', '토'], null, null, null, null); row('케이블 크런치', 'Upper C', ['금'], 1, 60, 3, 15);
+    row('턱걸이', 'Bodyweight', ['토'], 1, 1, 3, 8); row('플랭크', 'Unassigned', [], null, null, 3, 60);
+    const r = await call(w, env, '/api/goals'); assert.equal(r.status, 200); assert.equal(r.json.goals.length, 6);
+    const p = core.planFromGoals(r.json.plan, '2026-12-22', null, {});
+    eq(p.days[1].x.map((e) => [e.n, e.s, e.r, e.kg]), [['스쿼트', 3, 5, 85], ['레그 익스텐션', 3, 12, 30]]);
+    eq([p.days[3].k, p.days[3].opt, p.days[6].opt, p.days[6].alt.length, p.days[5].opt, p.days[0]], ['cardio', false, true, 1, true, undefined]);
+    const old = JSON.parse(JSON.stringify(map)); delete old.props.goals.day;
+    assert.equal((await call(w, newEnv({ NOTION_MAP: JSON.stringify(old) }), '/api/goals')).json.plan, null, '이름표에 요일이 없으면 계획 없음');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 // ============ 실행 ============
 (async () => {
   let pass = 0, fail = 0, skip = 0;
