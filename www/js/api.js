@@ -1,4 +1,6 @@
-/* 운동멱살 api.js: Worker(/api/*) 부르기. 앱 키는 헤더 x-app-key 로만 보낸다. */
+/* 운동멱살 api.js: 노션 기록 읽고 쓰기의 앞문. 연결 방식(mode)에 따라 길이 다르다.
+ * key: 운영자 연결 키. Worker(/api/*)를 부르고 키는 헤더 x-app-key 로만 보낸다. AI 읽기도 이쪽만 된다
+ * token: 「노션으로 연결」을 누른 사용자. link.js 가 폰에서 노션을 바로 부른다(서버에 기록을 보내지 않는다) */
 (function (root) {
   const WM = root.WM = root.WM || {};
   const TIMEOUT_MS = 25000;
@@ -14,12 +16,14 @@
     if (!base && isNative()) base = APP_BASE;
     return { key, base };
   }
-  async function configured() {
+  async function mode() {
     const c = await config();
-    if (!c.key) return false;
-    if (!c.base && root.location && root.location.protocol === 'file:') return false;
-    return true;
+    if (c.key && (c.base || !(root.location && root.location.protocol === 'file:'))) return 'key';
+    const l = await WM.store.getSetting('notionLink', null);
+    return l && l.token && l.dbId ? 'token' : '';
   }
+  // 토큰 연결이면 link.js, 아니면 서버
+  const via = (own, server) => async (...a) => ((await mode()) === 'token' ? own(...a) : server(...a));
   async function call(method, path, body, ms) {
     const c = await config();
     if (!c.key) throw fail('앱 키를 설정에 넣어 주세요', 'nokey');
@@ -44,12 +48,12 @@
   }
 
   WM.api = {
-    APP_BASE,
-    configured,
-    health: () => call('GET', '/api/health'),
-    goals: async () => (await call('GET', '/api/goals')).goals || [],
-    records: async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || [],
-    save: (mode, record) => call('POST', '/api/save', { mode, record }),
+    APP_BASE, config, mode,
+    configured: async () => !!(await mode()),
+    health: via(() => WM.link.health(), () => call('GET', '/api/health')),
+    goals: via(async () => [], async () => (await call('GET', '/api/goals')).goals || []),
+    records: via((from, to) => WM.link.records(from, to), async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || []),
+    save: via((m, record) => WM.link.save(m, record), (m, record) => call('POST', '/api/save', { mode: m, record })),
     parse: async (body) => (await call('POST', '/api/parse', body, 58000)).result, // 글을 AI 로 읽는다(0.7.0)
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

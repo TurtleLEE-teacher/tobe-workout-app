@@ -250,7 +250,7 @@
     const R = S.rec;
     let h = '<div class="card"><label class="field" style="margin-top:0"><span>날짜</span><input class="inp" type="date" data-rin="date" value="' + esc(R.date) + '" max="' + core.todayKST() + '"></label>';
     h += '<button class="btn" data-act="pickopen">종목 고르기</button></div>';
-    if (S.configured) h += ui.aiBoxHtml();
+    if (S.ai) h += ui.aiBoxHtml();
     if (S.routines.length) {
       h += '<div class="card"><h2>내 루틴</h2><div class="recent">' + S.routines.map((r) => '<button data-act="rtstart" data-id="' + esc(r.id) + '">' + esc(r.name) + '<br><span class="xs muted">' + r.exs.length + '종목</span></button>').join('') + '</div></div>';
     }
@@ -263,7 +263,7 @@
     }
     h += extrasCardHtml();
     if (R.futsal || R.km || R.min || R.steps) h += saveBarHtml();
-    if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">다른 앱 기록 붙여넣기</button></div>';
+    if (!S.ai) h += '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">다른 앱 기록 붙여넣기</button></div>';
     h += '<div style="text-align:center;margin-top:8px"><label class="link" role="button">다른 앱 기록 파일 가져오기 (CSV)<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden></label></div>';
     return h;
   }
@@ -295,7 +295,7 @@
     let h = '<div class="top"><h1>' + esc(title) + '</h1>' + (R.mode === 'edit' ? '' : '<input class="inp sm dateinp" type="date" data-rin="date" value="' + esc(R.date) + '" max="' + core.todayKST() + '" aria-label="날짜">') + '</div>';
     h += '<div class="recsum small muted num">' + R.exs.length + '종목, 완료 ' + st.sets + '세트' + (st.vol ? ', 볼륨 ' + core.fmtInt(Math.round(st.vol)) + 'kg' : '') + '</div>';
     h += aiNoteHtml() + overHtml() + R.exs.map(exCardHtml).join('');
-    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button>' + (S.configured && R.mode === 'new' ? '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">글로 더하기</button></div>' : '') + '</div>';
+    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button>' + (S.ai && R.mode === 'new' ? '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">글로 더하기</button></div>' : '') + '</div>';
     h += extrasCardHtml();
     h += '<div class="card"><label class="field" style="margin:0"><span>메모</span><textarea class="inp short" data-rin="note" placeholder="컨디션, 특이사항">' + esc(R.note) + '</textarea></label></div>';
     h += saveBarHtml();

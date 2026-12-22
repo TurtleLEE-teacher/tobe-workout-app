@@ -36,7 +36,7 @@
       const sc = ui.weekOf(core.mondayOf(d));
       if (ui.isLiftDay(w) && !sc.rest) h += '<button class="link" style="padding:8px 0 0" data-act="score" data-mon="' + core.mondayOf(d) + '">이 주 점수 ' + sc.total + '점 보기</button>';
       h += '</div><div class="btnrow" style="margin-top:12px"><button class="btn sub sm" data-act="caledit" data-date="' + d + '">고치기</button><button class="btn gray sm" data-act="caladd" data-date="' + d + '">운동 더하기</button></div>';
-      if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="caldel" data-date="' + d + '">이 날 기록 지우기</button></div>';
+      if (S.linkMode !== 'key') h += '<div style="text-align:center"><button class="link" data-act="caldel" data-date="' + d + '">이 날 기록 지우기</button></div>';
     } else if (d <= today) {
       h += '<p class="small muted">기록이 없어요.</p><button class="btn sub sm" data-act="caladd" data-date="' + d + '">이 날 기록하기</button>';
     } else h += '<p class="small muted" style="margin-bottom:0">아직 오지 않은 날이에요.</p>';
@@ -74,12 +74,16 @@
     h += dayCardHtml(S.cal.sel);
     return h;
   }
-  // 지운 날을 되돌린다(토스트 6초 안). 노션을 쓰지 않는 폰 기록만 지울 수 있어 폰에만 다시 넣는다
-  async function undoDelete(w) {
+  // 지운 날을 되돌린다(토스트 6초 안). 내 노션에 연결돼 있으면 휴지통으로 옮긴 행(gone)도 되살린다
+  async function undoDelete(w, gone) {
     if (!w || S.workouts.some((x) => x.date === w.date)) return;
     await ui.store.put('workouts', w);
     S.workouts.push(w); ui.sortWorkouts(); ui.touch(); ui.notifyLater();
     S.cal.sel = w.date; ui.render(); ui.toast('되돌렸어요');
+    if (gone && gone.length) {
+      try { await WM.link.restore(gone); await ui.store.put('compares', { date: w.date, at: Date.now(), exists: true, diffs: [], choice: 'same' }); }
+      catch (e) { await ui.setOutbox(w.date, 'failed', e.message); ui.toast('폰에는 되돌렸어요. 노션에는 다음에 다시 보낼게요'); }
+    }
   }
   async function act(a, el, ds) {
     const R = WM.mods.rec;
@@ -95,8 +99,10 @@
       const w = S.workouts.find((x) => x.date === ds.date);
       if (!w) return true;
       const copy = JSON.parse(JSON.stringify(w));
-      await ui.deleteWorkout(ds.date); ui.render();
-      ui.toast(ui.mdLabel(ds.date) + ' 기록을 지웠어요', 6000, { label: '되돌리기', fn: () => undoDelete(copy) });
+      let gone;
+      try { gone = await ui.deleteWorkout(ds.date); } catch (e) { ui.toast('노션에서 지우지 못해 그대로 뒀어요: ' + e.message, 4800); return true; }
+      ui.render();
+      ui.toast(ui.mdLabel(ds.date) + ' 기록을 지웠어요', 6000, { label: '되돌리기', fn: () => undoDelete(copy, gone) });
       return true;
     }
     return false;

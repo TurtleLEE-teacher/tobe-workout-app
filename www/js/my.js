@@ -66,7 +66,7 @@
       li('bodyopen', '', 'scale', 'purple', '체중 기록', wl ? core.fmtKg(wl.kg) + 'kg' : '') +
       li('myopen', 'mydata', 'download', 'blue', '백업과 내보내기', S.lastBackup ? ui.mdLabel(S.lastBackup) + ' 백업' : '아직 안 함') +
       li('myopen', 'myimport', 'upload', 'green', '다른 앱 기록 가져오기', '') +
-      li('myopen', 'mynotion', 'notion', 'ink', '노션 연결', S.configured ? '연결됨' : '쓰지 않음') + '</div>';
+      li('myopen', 'mynotion', 'notion', 'ink', '노션 연결', S.configured ? '연결됨' : '연결하기', '', S.configured) + '</div>';
     // 앱
     h += '<div class="list">' +
       li('myopen', 'mychar', 'my', 'pri', '캐릭터', look) +
@@ -130,30 +130,116 @@
     h += '<p class="xs muted pnote">CSV 파일을 고르면 지난 기록이 한 번에 들어와요. 날짜, 종목, 무게, 횟수 머리글이 있는 표도 읽어요. 폰에 이미 있는 날은 건너뛰어요.</p>';
     return '<div class="panel">' + h + '</div>';
   }
-  // 노션 연결(0.6.0 부터 홈의 노션 버튼과 마이 목록에서 누구나 연다). 자동으로 맞추기는 연결 키가 있는 사람만 되고,
-  // 키가 없으면 노션 템플릿과 CSV 로 옮기는 길을 먼저 보여 준다
-  function notionPage() {
-    const when = S.lastSync ? new Date(S.lastSync) : null, p2 = (n) => String(n).padStart(2, '0');
-    const form = '<form id="cfgForm" autocomplete="on"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>' +
-      '<label class="field" style="margin-top:0"><span>연결 키' + (S.configured ? ' (저장돼 있어요. 바꿀 때만 넣어요)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>' +
+  // 노션 연결(0.8.0): 「노션으로 연결」을 누르면 노션 허용 화면이 뜨고, 허용하면 표를 찾거나 만들어 바로 이어진다.
+  // 연결 키 입력은 운영자 확인용이라 앱 정보에서 버전을 5번 눌렀을 때만 보인다
+  const LINK_OPEN = '2026-12-29'; // 서버 OPEN_AT 과 같은 날
+  const btnIc = (act, v, label, cls) => '<button class="btn' + (cls || '') + '" data-act="' + act + '"' + (v ? ' data-v="' + v + '"' : '') + '>' + label + '</button>';
+  function keyForm() {
+    if (!S.devOpen) return '';
+    return '<details class="card gd"><summary>' + lic('notion', 'gray') + '<b class="grow">연결 키 직접 넣기</b>' + ICON.down + '</summary><div style="margin-top:16px">' +
+      '<form id="cfgForm" autocomplete="on"><input type="text" name="username" autocomplete="username" value="workout-mugsal" hidden readonly>' +
+      '<label class="field" style="margin-top:0"><span>연결 키' + (S.linkMode === 'key' ? ' (저장돼 있어요. 바꿀 때만 넣어요)' : '') + '</span><input class="inp" type="password" name="password" id="cfgKey" autocomplete="current-password" value=""></label>' +
       '<label class="field"><span>서버 주소 (보통 비워 둬요)</span><input class="inp" type="url" id="cfgBase" autocomplete="off" placeholder="https://..." value="' + esc(S.apiBase) + '"></label>' +
-      '<button class="btn" type="submit">' + (S.configured ? '저장' : '저장하고 맞추기') + '</button></form>';
+      '<button class="btn sub" type="submit">저장하고 맞추기</button></form><div style="text-align:center"><button class="link" data-act="nlink" data-v="user">일반 사용자처럼 연결해 보기</button></div></div></details>';
+  }
+  const waitCard = (title, sub, btns) => '<div class="card nl"><div class="nl-h"><span class="spin">' + ICON.refresh + '</span><b>' + title + '</b></div><p class="small muted">' + sub + '</p>' + (btns ? '<div class="stack">' + btns + '</div>' : '') + '</div>';
+  function notionPage() {
     let h = ui.pageHead('노션 연결');
-    if (S.configured) {
-      h += '<div class="card"><b>노션과 연결돼 있어요</b><p class="small muted" style="margin:8px 0 0">저장하면 노션 운동기록 표에도 쌓이고, 노션에 넣은 기록은 앱을 열 때와 홈의 노션 버튼을 누를 때 들어와요.</p>' + (S.syncErr ? '<p class="small c-bad" style="margin:8px 0 0">지난번에 못 했어요: ' + esc(S.syncErr) + '</p>' : '') + '</div>';
-      h += '<div class="list">' + li('nsync', '', 'refresh', 'blue', S.syncing ? '맞추는 중' : '지금 맞추기', when ? (when.getMonth() + 1) + '월 ' + when.getDate() + '일 ' + p2(when.getHours()) + ':' + p2(when.getMinutes()) : '', '<span id="importOut">' + esc(S.importMsg) + '</span>') +
-        (S.phoneOnly ? li('nsendphone', '', 'upload', 'purple', '노션에 없는 폰 기록 보내기', S.phoneOnly + '일', '노션에 이미 있는 날은 덮지 않고 물어봐요') : '') +
-        li('health', '', 'check', 'green', '서버와 노션 확인', '', '<span id="healthOut">' + esc(S.healthMsg) + '</span>') + '</div>';
-      if (S.outbox.length) h += '<p class="xs muted pnote">못 보낸 기록 ' + S.outbox.length + '건</p>';
-      h += '<details class="card gd"><summary>' + lic('notion', 'gray') + '<b class="grow">연결 키 바꾸기</b>' + ICON.down + '</summary><div style="margin-top:16px">' + form + '</div></details>';
-    } else {
-      h += '<div class="card"><b>지금은 연결돼 있지 않아요</b><p class="small muted" style="margin:8px 0 0">자동으로 맞추려면 연결 키가 있어야 해요. 키가 없으면 노션 템플릿과 CSV 파일로 옮길 수 있어요.</p></div>';
-      h += '<details class="card gd"' + (S.devOpen ? ' open' : '') + '><summary>' + lic('notion', 'ink') + '<b class="grow">연결 키가 있어요</b>' + ICON.down + '</summary><div style="margin-top:16px">' + form + '</div></details>';
-      h += '<div class="list"><a class="li" href="' + NOTION_TPL_URL + '" target="_blank" rel="noopener" data-act="mynotiontpl">' + lic('notion', 'ink') + '<span class="grow">노션 템플릿 받기<span class="sub">복제해서 내 노션에 두기</span></span><span class="lv">' + ICON.right + '</span></a>' +
+    const U = S.linkUi;
+    if (U === 'wait') h += waitCard('노션에서 허용해 주세요', '열린 노션 화면에서 페이지를 하나 고르고 「액세스 허용」을 눌러요. 끝나면 이 화면이 저절로 바뀌어요.', btnIc('nlink', '', '노션 다시 열기', ' sub') + btnIc('nlinkstop', '', '그만두기', ' gray'));
+    else if (U === 'setup') h += waitCard('운동 기록 표를 준비하고 있어요', '잠시만 기다려 주세요.');
+    else if (U === 'err') h += '<div class="card nl"><div class="nl-h"><b>표를 준비하지 못했어요</b></div><p class="small c-bad">' + esc(S.linkErr || '') + '</p><div class="stack">' + btnIc('nlinkretry', '', '다시 하기') + btnIc('nlink', '', '노션 다시 열기', ' sub') + btnIc('nlinkstop', '', '그만두기', ' gray') + '</div></div>';
+    else if (U === 'pick') {
+      h += '<div class="card nl"><div class="nl-h"><b>어느 표에 쌓을까요?</b></div><p class="small muted" style="margin-bottom:0">내 노션에서 운동 기록 표를 찾았어요.</p></div><div class="list">' +
+        S.linkDbs.map((d, i) => li('nlinkdb', String(i), 'notion', 'ink', esc(d.name))).join('') + li('nlinkdb', 'new', 'plus', 'pri', '새 표 만들기') + '</div>';
+    } else if (S.configured) h += linkedHtml();
+    else {
+      h += '<div class="card nl"><div class="nl-h">' + lic('notion', 'ink') + '<b>내 노션에 운동 기록 쌓기</b></div>' +
+        '<ol class="nl-s"><li>아래 버튼을 누르면 노션이 열려요</li><li>페이지를 하나 고르고 「액세스 허용」을 눌러요</li><li>운동 기록 표는 앱이 만들어요</li></ol>' + btnIc('nlink', '', ICON.notion + '노션으로 연결') +
+        (core.todayKST() < LINK_OPEN ? '<p class="xs muted" style="margin:12px 0 0">12월 29일부터 누구나 쓸 수 있어요. 그 전에는 운영자 계정만 연결돼요.</p>' : '') +
+        '<p class="xs muted" style="margin:12px 0 0">연결하면 저장한 운동이 내 노션으로 가고, 노션에 적은 운동도 앱에 들어와요. 연결 정보는 이 폰에만 저장해요. <a href="' + PRIVACY_URL + '" target="_blank" rel="noopener" data-act="myprivacy">개인정보 처리방침</a></p></div>';
+      h += '<div class="sec-title"><span>연결하지 않고 옮기기</span></div><div class="list"><a class="li" href="' + NOTION_TPL_URL + '" target="_blank" rel="noopener" data-act="mynotiontpl">' + lic('notion', 'gray') + '<span class="grow">노션 템플릿 받기<span class="sub">복제해서 내 노션에 두기</span></span><span class="lv">' + ICON.right + '</span></a>' +
         li('mynotioncsv', '', 'download', 'blue', '노션용 CSV 내보내기', '', '템플릿 「운동 기록」 표에 「CSV 병합」으로 넣어요') +
-        li('myopen', 'myimport', 'upload', 'green', '노션 기록 가져오기', '', '노션 표를 CSV 로 내보낸 파일을 읽어요') + '</div>';
+        li('myopen', 'myimport', 'upload', 'green', '노션 기록 가져오기', '', '노션 표를 CSV 로 내보낸 파일을 읽어요') + '</div>' + keyForm();
     }
     return '<div class="panel">' + h + '</div>';
+  }
+  function linkedHtml() {
+    const when = S.lastSync ? new Date(S.lastSync) : null, p2 = (n) => String(n).padStart(2, '0'), L = S.link, own = S.linkMode === 'token';
+    let h = '<div class="card nl"><div class="nl-h">' + lic('check', 'green') + '<b>노션과 연결돼 있어요</b></div><p class="small muted"' + (S.syncErr || (own && S.phoneOnly) ? '' : ' style="margin-bottom:0"') + '>' +
+      (own ? (L.ws ? esc(L.ws) + ', ' : '') + '「' + esc(L.dbName) + '」 표에 쌓여요. ' : '저장하면 노션 운동기록 표에도 쌓여요. ') + '노션에 적은 기록은 앱을 열 때와 홈의 노션 버튼을 누를 때 들어와요.</p>' +
+      (S.syncErr ? '<p class="small c-bad">지난번에 못 했어요: ' + esc(S.syncErr) + '</p>' + btnIc('nlink', '', '노션 다시 연결', ' sub') : '');
+    if (own && S.phoneOnly && !S.syncErr) h += btnIc('nsendphone', '', '폰 기록 ' + S.phoneOnly + '일 노션으로 보내기');
+    h += '</div><div class="list">' + li('nsync', '', 'refresh', 'blue', S.syncing ? '맞추는 중' : '지금 맞추기', when ? (when.getMonth() + 1) + '월 ' + when.getDate() + '일 ' + p2(when.getHours()) + ':' + p2(when.getMinutes()) : '', '<span id="importOut">' + esc(S.importMsg) + '</span>') +
+      (!own && S.phoneOnly ? li('nsendphone', '', 'upload', 'purple', '노션에 없는 폰 기록 보내기', S.phoneOnly + '일', '노션에 이미 있는 날은 덮지 않고 물어봐요') : '') +
+      (own && /^https:/.test(L.dbUrl) ? '<a class="li" href="' + esc(L.dbUrl) + '" target="_blank" rel="noopener" data-act="nopen">' + lic('notion', 'ink') + '<span class="grow">노션에서 표 열기</span><span class="lv">' + ICON.right + '</span></a>' : '') +
+      (own ? li('nlinkdbs', '', 'list', 'purple', '다른 표 고르기') : '') +
+      li('health', '', 'check', 'green', '연결 확인', '', '<span id="healthOut">' + esc(S.healthMsg) + '</span>') +
+      li('nlinkoff', '', 'close', 'gray', '연결 끊기', '', '폰과 노션에 있는 기록은 그대로 남아요') + '</div>';
+    if (S.outbox.length) h += '<p class="xs muted pnote">못 보낸 기록 ' + S.outbox.length + '건</p>';
+    return h + keyForm();
+  }
+
+  // ---------- 노션으로 연결 흐름 ----------
+  let tok = null; // 표를 고르기 전까지만 들고 있는 연결 정보
+  const showLink = (u) => { S.linkUi = u; if (S.sheet === 'mynotion') ui.renderSheet(); else if (u) ui.openSheet('mynotion'); };
+  async function startLink(asUser) {
+    try { await WM.link.start({ asUser }); showLink('wait'); }
+    catch (e) { showLink(''); ui.toast('노션을 열지 못했어요: ' + e.message, 4800); }
+  }
+  const WHY = { cancel: '연결을 취소했어요', wait: '노션으로 연결은 12월 29일에 열려요', fail: '연결하지 못했어요. 다시 눌러 주세요' };
+  async function linkBack(d) {
+    const p = await WM.link.take(d);
+    if (!p) return;
+    if (p.kind === 'none') { showLink(''); ui.toast(WHY[p.why] || WHY.fail, 4800); return; }
+    if (p.kind === 'key') {
+      const before = await ui.linkId();
+      await store.setSetting('appKey', p.key); await store.del('settings', 'notionLink');
+      showLink('setup'); S.linkUi = ''; await ui.linked(before, '노션과 연결했어요'); return;
+    }
+    tok = { token: p.token, refresh: p.refresh, exp: p.exp, ws: p.ws };
+    await findTable();
+  }
+  // 운동 기록 표를 찾는다: 하나면 그 표, 여럿이면 고르게, 없으면 새로 만든다. ask 면 하나라도 고르게 한다
+  async function findTable(ask) {
+    if (!tok) { showLink(''); return; }
+    showLink('setup');
+    try {
+      const dbs = await WM.link.findDbs(tok), last = await store.getSetting('linkLast', '');
+      let same = dbs.find((d) => d.id === last);
+      if (!same) { same = await WM.link.getDb(tok, last); if (same) dbs.unshift(same); } // 끊었다 바로 다시 연결해도 표를 또 만들지 않는다
+      if (ask || (dbs.length > 1 && !same)) { S.linkDbs = dbs; showLink('pick'); return; }
+      await useTable(same || dbs[0] || null);
+    } catch (e) { S.linkErr = e.message; showLink('err'); }
+  }
+  async function useTable(d) {
+    showLink('setup');
+    try {
+      const before = await ui.linkId();
+      if (!d) d = await WM.link.makeDb(tok);
+      await WM.link.useDb(tok, d); await store.del('settings', 'appKey');
+      tok = null; S.linkDbs = null; S.linkUi = '';
+      await ui.linked(before, '노션과 연결했어요');
+      if (S.sheet !== 'mynotion') ui.openSheet('mynotion');
+    } catch (e) { S.linkErr = e.message; showLink('err'); }
+  }
+  async function linkAct(a, ds) {
+    if (a === 'nlinkstop') { tok = null; await WM.link.cancel(); showLink(''); return true; }
+    if (a === 'nlinkretry') { await findTable(); return true; }
+    if (a === 'nlinkdb') { await useTable(ds.v === 'new' ? null : S.linkDbs[+ds.v]); return true; }
+    if (a === 'nlinkdbs') { const l = await WM.link.get(); tok = { token: l.token, refresh: l.refresh, exp: l.exp, ws: l.ws }; await findTable(true); return true; }
+    if (a === 'nlinkoff') { ui.openSheet('nlinkoff'); return true; }
+    if (a === 'nlinkoffgo') {
+      if (S.linkMode === 'token') await WM.link.off(); else await store.del('settings', 'appKey');
+      ui.closeSheet(); await ui.linked('', '노션 연결을 끊었어요'); return true;
+    }
+    if (a === 'nlinkpv') { if (WM.native) WM.native.openUrl(PRIVACY_URL); return true; }
+    if (a === 'nopen') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(S.link.dbUrl); return true; } return false; }
+    return false;
+  }
+  function linkOffSheet() {
+    return '<div class="panel">' + sheetTop('노션 연결 끊기') + '<div class="card"><p class="small" style="margin-top:0">폰에 있는 기록과 노션에 쌓인 기록은 모두 그대로 남아요. 앞으로 저장하는 운동만 노션으로 가지 않아요.</p>' +
+      '<div class="stack"><button class="btn danger" data-act="nlinkoffgo">연결 끊기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
   }
   function aboutPage() {
     const H = ui.history(), lv = H[H.length - 1].level, A = S.about || {};
@@ -204,13 +290,13 @@
     ['report', 'blue', '리포트', ['월요일마다 지난주 성적표가 나와요. 점수, 운동한 날, 가장 센 날, 이번 주 한 가지를 알려 줘요.', '나머지 차트는 접혀 있어요. 제목을 누르면 열려요.']],
     ['bell', 'orange', '알림', ['마이 > 알림에서 운동하는 요일과 시각을 골라요.', '그날 이미 운동했으면 울리지 않아요. 월요일 아침에는 성적표를 알려 줘요.']],
     ['share', 'pink', '공유', ['홈 나의 몸 카드 오른쪽 위, 리포트 성적표의 공유 버튼으로 그림을 만들어요.', '숫자 숨기기를 켜면 캐릭터만 보여요.']],
-    ['notion', 'ink', '노션과 맞추기', ['홈 위 노션 버튼을 누르면 연결 화면이 열려요. 연결돼 있으면 바로 노션과 맞추고, 버튼에 마지막으로 맞춘 시각이 보여요.', '연결 키가 없으면 노션 템플릿과 CSV 파일로 옮길 수 있어요.']],
+    ['notion', 'ink', '노션과 맞추기', ['홈 위 노션 버튼을 누르고 「노션으로 연결」을 눌러요. 노션에서 허용만 하면 운동 기록 표가 만들어져요.', '연결하면 저장한 운동이 노션에 쌓이고, 노션에 적은 운동도 앱에 들어와요. 버튼에 마지막으로 맞춘 시각이 보여요.', '연결하지 않아도 노션 템플릿과 CSV 파일로 옮길 수 있어요.']],
     ['download', 'gray', '기록 지키기', ['기록은 이 폰에만 있어요. 폰을 바꾸기 전에 마이 > 백업과 내보내기에서 백업 파일을 만들어 두세요.']],
   ];
   const GUIDE_AI = ['spark', 'purple', '글로 적기', ['기록 화면 「글로 적기」에 헤비에서 복사한 글을 붙여넣으면 AI가 바로 읽어 종목과 세트를 채워요.', '말하듯 적고 「AI로 채우기」를 눌러도 돼요. 키보드의 음성 입력도 쓸 수 있어요.', '글에 없는 숫자는 체크를 꺼 두고 알려 드려요. 보고 고친 뒤 저장해요.']];
   function guidePage() {
     let h = ui.pageHead('사용 가이드');
-    const list = S.configured ? [GUIDE[0], GUIDE_AI].concat(GUIDE.slice(1)) : GUIDE;
+    const list = S.ai ? [GUIDE[0], GUIDE_AI].concat(GUIDE.slice(1)) : GUIDE;
     h += list.map(([ic, t, title, lines], i) => '<details class="card gd"' + (i === 0 ? ' open' : '') + '><summary>' + lic(ic, t) + '<b class="grow">' + esc(title) + '</b>' + ICON.down + '</summary><ul>' + lines.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></details>').join('');
     h += '<div class="list"><a class="li" href="' + feedbackUrl() + '" data-act="myfeedback">' + lic('mail', 'green') + '<span class="grow">더 궁금한 게 있어요<span class="sub">의견 보내기로 물어보세요</span></span><span class="lv">' + ICON.right + '</span></a></div>';
     return '<div class="panel">' + h + '</div>';
@@ -388,8 +474,9 @@
     if (a === 'myprivacy') { if (WM.native && WM.native.isNative()) { WM.native.openUrl(PRIVACY_URL); return true; } return false; }
     if (a === 'myplay') { if (WM.native) WM.native.openUrl(ui.PLAY_PAGE); return true; }
     if (a === 'myupdcheck') { S.about = { ...(S.about || {}), checking: true }; ui.renderSheet(); await ui.checkUpdate(true); S.about.checking = false; ui.renderSheet(); if (!S.update) ui.toast('최신 버전이에요'); return true; }
+    if (a.startsWith('nlink') || a === 'nopen') return linkAct(a, ds);
     if (a === 'mywipego') { await wipeAll(); return true; }
-    if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('마이 > 노션 연결에서 연결 키를 넣을 수 있어요'); } return true; }
+    if (a === 'myver') { S.verTap = (S.verTap || 0) + 1; if (S.verTap >= 5 && !S.devOpen) { S.devOpen = true; ui.render(); ui.toast('마이 > 노션 연결에 연결 키 입력란을 켰어요'); } return true; }
     return false;
   }
   async function change(el) {
@@ -401,6 +488,7 @@
   // 모든 기록 지우기: 폰 안 저장소를 모두 비우고 처음 화면으로 돌아간다. 노션으로 보낸 기록은 노션에 남는다
   const STORES = ['workouts', 'aliases', 'parts', 'outbox', 'settings', 'compares'];
   async function wipeAll() {
+    if (S.linkMode === 'token') await WM.link.off(); // 모두 지울 때 노션 허용도 거둔다
     for (const s of STORES) await store.clear(s);
     try { for (const k of Object.keys(localStorage)) if (k.indexOf('wm_') === 0) localStorage.removeItem(k); } catch (e) { /* 없음 */ }
     S.sheetBack = null;
@@ -415,5 +503,5 @@
     h += '<div class="stack"><button class="btn danger" data-act="mywipego">모두 지우기</button><button class="btn sub" data-act="mybackup">먼저 백업 파일 내보내기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
     return h;
   }
-  WM.mods.my = { html, act, change, init, sheets: { mywipe: wipeSheetHtml, mycsv: csvSheetHtml, ...SHEET_HTML }, CSV_INPUT };
+  WM.mods.my = { html, act, change, init, startLink, linkBack, sheets: { nlinkoff: linkOffSheet, mywipe: wipeSheetHtml, mycsv: csvSheetHtml, ...SHEET_HTML }, CSV_INPUT };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

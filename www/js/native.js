@@ -25,10 +25,18 @@
   function onBack(fn) { const A = plugin('App'); if (A) A.addListener('backButton', fn); }
   function exit() { const A = plugin('App'); if (A) A.exitApp(); }
   function openUrl(u) { const B = plugin('Browser'); if (B) return B.open({ url: u }); root.open(u, '_blank', 'noopener'); return null; }
+  function closeUrl() { const B = plugin('Browser'); if (B && B.close) { try { Promise.resolve(B.close()).catch(() => {}); } catch (e) { /* 이미 닫힘 */ } } }
+  // 앱 주소(kr.turtlelee.tobeworkout://…)로 돌아왔을 때. 앱이 꺼져 있다가 그 주소로 켜진 때도 부른다
+  function onUrl(fn) {
+    const A = plugin('App');
+    if (!A) return;
+    A.addListener('appUrlOpen', (e) => fn(e && e.url));
+    if (A.getLaunchUrl) Promise.resolve(A.getLaunchUrl()).then((r) => { if (r && r.url) fn(r.url); }).catch(() => {});
+  }
   // 앱 버전: build 는 versionCode(빌드 번호), version 은 versionName(1.0.N). 웹판은 null
   async function appInfo() { const A = plugin('App'); if (!A || !A.getInfo) return null; try { const i = await A.getInfo(); return { build: +i.build || 0, version: String(i.version || '') }; } catch (e) { return null; } }
   // 앱을 다시 열었을 때(백그라운드에서 돌아옴)
   function onResume(fn) { const A = plugin('App'); if (A) A.addListener('resume', fn); }
 
-  WM.native = { isNative, saveText, shareImage, onBack, exit, openUrl, appInfo, onResume };
+  WM.native = { isNative, saveText, shareImage, onBack, exit, openUrl, closeUrl, onUrl, appInfo, onResume };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

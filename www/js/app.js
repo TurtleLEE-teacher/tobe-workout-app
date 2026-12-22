@@ -75,7 +75,7 @@
   const PROF0 = { sex: 'm', costume: 't', parts: ['하체', '가슴', '등'], sets: 10, days: 3, rest: 90, lb: 'auto' };
   const S = {
     tab: 'home', mode: 'session',
-    workouts: [], aliases: {}, parts: {}, goals: [], outbox: [], configured: false,
+    workouts: [], aliases: {}, parts: {}, goals: [], outbox: [], configured: false, linkMode: '', ai: false, link: null, linkUi: '', linkDbs: null,
     paste: { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false },
     extras: { futsal: false, km: '', min: '', steps: '' },
     sheet: null, sheetData: null, busy: false, importMsg: '', healthMsg: '', apiBase: '',
@@ -120,12 +120,18 @@
     S.hide = await store.getSetting('hide', {});
     S.shareHide = await store.getSetting('shareHide', false);
     S.lastSync = await store.getSetting('lastSync', 0);
-    S.configured = await api.configured();
+    await loadLink();
     await moveNames();
     await linkGoals();
     await countPhoneOnly();
     applyTheme();
     touch();
+  }
+  // 노션 연결 상태. mode: key(운영자 연결 키), token(내 노션으로 로그인), 빈 글자(연결 안 함). AI 읽기는 key 일 때만 된다
+  async function loadLink() {
+    S.linkMode = await api.mode(); S.configured = !!S.linkMode; S.ai = S.linkMode === 'key';
+    const l = S.linkMode === 'token' ? await WM.link.get() : null;
+    S.link = l ? { ws: l.ws || '', dbName: l.dbName || '', dbUrl: l.dbUrl || '' } : null;
   }
   // 0.6.0 에서 종목 이름을 헤비 표기로 바꿨다. 이름으로 저장해 둔 설정(루틴, 무게 단위, 고른 부위)도 새 이름으로 옮긴다. 이미 옮겼으면 아무것도 안 한다
   async function moveNames() {
@@ -410,6 +416,8 @@
       if (r.n) out.push(noticeLine('data-act="tab" data-v="report"', 'report', '지난주 성적표가 나왔어요', r.total + '점, 운동 ' + r.days + '일. 누르면 보기'));
     }
     for (const x of (S.injuries || []).filter((y) => (!y.from || y.from <= today) && (!y.to || y.to >= today))) out.push(noticeLine('data-act="myopen" data-v="myinj"', 'aid', x.part + ' 부상 모드', (x.to ? mdLabel(x.to) + '까지 ' : '') + '점수 목표에서 빼고 있어요'));
+    // 처리방침 14항: 시행 7일 전 앱 안 공지(v1.7 「노션으로 연결」, 2026-12-29 시행)
+    if (S.linkMode !== 'key' && today < '2026-12-30' && !hidden('pv17')) out.push(noticeLine('data-act="nlinkpv"', 'notion', '12월 29일에 처리방침이 바뀌어요', '내 노션으로 연결하는 기능이 열려요. 누르면 보기', 'pv17'));
     // 노션을 안 쓰는 사람: 기록이 폰에만 있다는 알림(백업 14일 넘으면)
     const lb = S.lastBackup || '';
     if (!S.configured && S.workouts.length >= 5 && (!lb || core.daysBetween(lb, today) >= 14) && !hidden('backup')) out.push(noticeLine('data-act="myopen" data-v="mydata"', 'download', '기록이 이 폰에만 있어요', lb ? '마지막 백업 ' + core.daysBetween(lb, today) + '일 전. 누르면 백업 파일을 만들어요' : '폰을 바꾸기 전에 백업 파일을 만들어 두세요', 'backup'));
@@ -727,7 +735,7 @@
     if (!isCardio) {
       const vp = core.volumePreserve(ex.sets);
       h += '<div class="small num" style="margin-top:4px">' + (vp.bodyweight ? '총 ' + vp.totalReps + '회' : '총 볼륨 ' + core.fmtInt(vp.volume) + 'kg, 평균 ' + core.fmtKg(vp.avgKg) + 'kg') + '</div>';
-      if (S.configured) {
+      if (S.linkMode === 'key') { // 운동 목표 표는 운영자 노션에만 있다
         const mt = core.matchGoal(ex.name, S.goals, S.aliases);
         h += '<div class="row" style="margin-top:8px"><span class="tag ' + (mt.name ? 'ok' : 'new') + '">' + (mt.name ? '연결' : '새 목표') + '</span><select class="inp sm grow" data-goal="' + esc(ex.name) + '" aria-label="운동 목표"><option value="">새 목표로 만들기</option>' + optsHtml(S.goals, mt.name || '') + '</select></div>';
       }
@@ -783,7 +791,7 @@
     clearTimeout(parseTimer); parseTimer = null;
     if (P.busy) return;
     if (!raw) { toast('운동한 내용을 먼저 적어 주세요'); return; }
-    if (!S.configured) { toast('노션 연결 키를 넣은 폰에서만 AI가 읽어요'); return; }
+    if (!S.ai) { toast('AI 읽기는 아직 쓸 수 없어요'); return; }
     P.busy = true; P.err = ''; renderAiBox();
     let p = null, err = '';
     try {
@@ -806,7 +814,7 @@
     if (S.tab === 'rec' && !S.sheet) render(); else toast(err);
   }
   function pasteHtml() {
-    if (S.configured) return '<div class="top"><h1>글로 적기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' + aiBoxHtml() + '<div id="pasteOut">' + (S.paste.err && S.paste.parsed && S.paste.parsed.exercises.length ? pasteOutHtml() : '') + '</div>';
+    if (S.ai) return '<div class="top"><h1>글로 적기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' + aiBoxHtml() + '<div id="pasteOut">' + (S.paste.err && S.paste.parsed && S.paste.parsed.exercises.length ? pasteOutHtml() : '') + '</div>';
     return '<div class="top"><h1>기록 붙여넣기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' +
       '<div class="card"><label class="field" style="margin:0"><span>다른 운동 앱의 기록 글</span><textarea class="inp" id="rawText" data-in="raw" placeholder="여기에 붙여 넣어 주세요" spellcheck="false">' + esc(S.paste.raw) + '</textarea></label></div><div id="pasteOut">' + pasteOutHtml() + '</div>';
   }
@@ -889,12 +897,16 @@
       return { msg, openDiff };
     } finally { S.busy = false; }
   }
+  // 내 노션(token)에 연결돼 있으면 노션 행도 휴지통으로 옮긴다. 안 그러면 다음에 맞출 때 되살아난다. 옮긴 행 id 를 돌려줘 되돌리기에 쓴다
   async function deleteWorkout(date) {
+    let gone = [];
+    if (S.linkMode === 'token') { gone = await WM.link.remove(date); await store.del('compares', date); }
     await store.del('workouts', date);
     S.workouts = S.workouts.filter((x) => x.date !== date);
     await clearOutbox(date);
     touch();
     notifyLater();
+    return gone;
   }
   // 기록이 바뀌면 폰 알림을 다시 예약한다(notify.js, 앱에서만)
   let notifyTimer = null;
@@ -941,10 +953,10 @@
     return S.workouts.filter((w) => w.source !== 'notion' && !done.has(w.date) && !wait.has(w.date));
   }
   async function countPhoneOnly() { S.phoneOnly = S.configured ? (await phoneOnlyList()).length : 0; }
-  // 누를 때만 보낸다(시험 삼아 적은 기록이 노션에 저절로 쌓이지 않게). 한 번에 40일까지
+  // 누를 때만 보낸다(시험 삼아 적은 기록이 노션에 저절로 쌓이지 않게). 한 번에 40일까지, 내 노션(token)은 처음 옮기는 날이 많아 200일까지
   async function sendPhoneOnly() {
     if (!S.configured || S.syncing) return;
-    const all = await phoneOnlyList(), list = all.slice(-40);
+    const all = await phoneOnlyList(), list = all.slice(S.linkMode === 'token' ? -200 : -40);
     if (!list.length) { toast('보낼 기록이 없어요'); return; }
     S.syncing = true; nChipRefresh();
     let sent = 0, diff = 0, fail = 0, i = 0;
@@ -972,14 +984,32 @@
   // ---------- 개인 연결(노션) ----------
   async function saveConfig() {
     const key = $('#cfgKey').value.trim(), base = $('#cfgBase').value.trim();
+    const before = await linkId();
     if (key) await store.setSetting('appKey', key);
     await store.setSetting('apiBase', base); // 비워 두면 같은 주소
     S.apiBase = base;
-    S.configured = await api.configured();
-    toast(S.configured ? '저장했어요' : '앱 키가 아직 없어요');
     $('#cfgKey').value = '';
-    if (S.configured) { await countPhoneOnly(); autoSync({ manual: true, force: true }); }
-    render();
+    await linked(before, (await api.configured()) ? '저장했어요' : '앱 키가 아직 없어요');
+  }
+  // 어디에 이어져 있나: key, 표 id, 빈 글자
+  async function linkId() { const m = await api.mode(); if (m !== 'token') return m; const l = await WM.link.get(); return l.dbId; }
+  // 연결이 바뀐 뒤 할 일. 다른 표로 바꿨으면 「보냈다」는 표시를 지우고, 앞 표에서 가져온 날도 폰 기록으로 바꿔 새 표로 보낼 수 있게 한다
+  async function linked(before, msg) {
+    const now = await linkId(), last = before || (await store.getSetting('linkLast', ''));
+    if (now && last && last !== now) {
+      await store.clear('compares'); await store.clear('outbox'); S.outbox = [];
+      for (const w of S.workouts) if (w.source === 'notion') { w.source = 'phone'; await store.put('workouts', w); }
+      S.lastSync = 0; await store.setSetting('lastSync', 0);
+    }
+    if (now) await store.setSetting('linkLast', now);
+    if (now !== last) await store.setSetting('importVer', 0);
+    await loadLink();
+    if (S.linkMode === 'token') { S.goals = []; await store.setSetting('goals', []); } // 운동 목표 표는 운영자 노션에만 있다
+    S.syncErr = ''; S.importMsg = ''; S.healthMsg = '';
+    if (msg) toast(msg);
+    await countPhoneOnly();
+    render(); if (S.sheet) renderSheet();
+    if (S.configured) await autoSync({ force: true });
   }
   async function refreshGoals() {
     try { S.goals = await api.goals(); await store.setSetting('goals', S.goals); } catch (e) { /* 다음에 */ }
@@ -989,7 +1019,7 @@
   async function importRecords(from, quiet) {
     const out = $('#importOut');
     const res = { ok: false, changed: 0, removed: 0, error: '' };
-    if (!S.configured) { S.importMsg = '연결 키부터 저장해 주세요'; if (out) out.textContent = S.importMsg; res.error = S.importMsg; return res; }
+    if (!S.configured) { S.importMsg = '노션 연결부터 해 주세요'; if (out) out.textContent = S.importMsg; res.error = S.importMsg; return res; }
     if (!quiet) { S.importMsg = '가져오는 중'; if (out) out.textContent = S.importMsg; }
     try {
       from = from || '2026-01-01';
@@ -1002,7 +1032,7 @@
           const cp = await store.get('compares', r.date);
           if (!(cp && cp.choice === 'keep')) {
             // 폰 기록에 메모가 없거나 시험용 Hevy 주소면 노션의 메모와 주소만 가져온다(세트는 폰 기록 그대로)
-            const nn = core.noteFromDetail(r.detail, true), hv0 = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
+            const nn = r.memo || core.noteFromDetail(r.detail, true), hv0 = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
             let ch = false;
             if (!String(local.note || '').trim() && nn) { local.note = nn; ch = true; }
             if (hv0 && (!local.hevyUrl || /\/workout\/test$/.test(local.hevyUrl)) && local.hevyUrl !== hv0[0]) { local.hevyUrl = hv0[0]; ch = true; }
@@ -1022,7 +1052,7 @@
         const exercises = canonExercises(Object.entries(fixedSets).map(([name, sets]) => ({ name, note: '', sets: sets.map(([kg, reps]) => ({ kg: kg || null, reps, sec: null, km: null, type: 'n' })) })));
         const c = r.cardio || {};
         const hv = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
-        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: core.noteFromDetail(r.detail, exercises.length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
+        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: r.memo || core.noteFromDetail(r.detail, exercises.length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
         n++;
         if (local && JSON.stringify(local) === JSON.stringify(w)) continue; // 바뀐 것이 없다
         await store.put('workouts', w);
@@ -1079,7 +1109,7 @@
     syncAt = Date.now();
     // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용). 4: 엉터리 종목 이름 고치기, 사전 이름 하나로. 5: 폰 기록에 빠진 노션 메모 채우기
     const ver = await store.getSetting('importVer', 0);
-    const first = !S.workouts.some((w) => w.source === 'notion') || ver < IMPORT_VER;
+    const first = ver < IMPORT_VER || (S.linkMode === 'key' && !S.workouts.some((w) => w.source === 'notion'));
     S.syncing = true; nChipRefresh(); if (first && S.tab === 'home' && !S.sheet) render();
     let out = { sent: 0, fail: 0, diff: 0 }, r = { ok: false, changed: 0, removed: 0, error: '' };
     try {
@@ -1096,7 +1126,7 @@
       if (!S.sheet && S.tab === 'home' && moved) render();
       else if (!S.sheet && moved && (S.tab === 'report' || S.tab === 'cal')) render(); // 기록, 마이에서 쓰는 중이면 다시 그리지 않는다
       else nChipRefresh();
-      if (S.sheet === 'mynotion' && !(($('#cfgKey') || {}).value)) renderSheet();
+      if (S.sheet === 'mynotion' && !S.linkUi && !(($('#cfgKey') || {}).value)) renderSheet();
     }
     const say = [];
     if (out.sent) say.push('노션으로 ' + out.sent + '일 보냈어요');
@@ -1199,6 +1229,7 @@
       else if (act === 'keep') await resolveCompare('keep');
       else if (act === 'health') await checkHealth();
       else if (act === 'nsync') { if (S.configured) await autoSync({ manual: true }); else openSheet('mynotion'); }
+      else if (act === 'nlink') await WM.mods.my.startLink(ds.v === 'user');
       else if (act === 'nsendphone') await sendPhoneOnly();
       else if (act === 'rest') await toggleRest();
       else if (act === 'score') openSheet('score', { monday: ds.mon || ds.m });
@@ -1222,7 +1253,7 @@
   });
   doc.addEventListener('input', (ev) => {
     const el = ev.target, k = el.dataset && el.dataset.in;
-    if (k === 'raw' && S.configured) {
+    if (k === 'raw' && S.ai) {
       // 빈 입력란에 여러 줄이 한 번에 들어오면 붙여넣은 것이다. 버튼을 누르지 않아도 바로 읽는다
       const was = S.paste.raw.trim(); S.paste.raw = el.value;
       // 자판에 따라 글이 나뉘어 들어오므로 조금 기다렸다 읽는다
@@ -1259,7 +1290,7 @@
   WM.mods = WM.mods || {};
   WM.ui = {
     S, core, store, api, $, esc, toast, render, renderSheet, openSheet, closeSheet, goTab, mdLabel, dowOf, DOW, toNum, nonEmpty, ICON, LEVELS, PAGES, pageHead, checkUpdate, getChannel, appInfo, APP_BASE, PLAY_PAGE,
-    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, extrasCardio, aiBoxHtml,
+    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, loadLink, linkId, linked, setOutbox, syncDay, extrasCardio, aiBoxHtml,
     lic, TILE, THEMES, applyTheme, lastWeekReport, fold, motion, notifyLater, mmdd,
   };
 
@@ -1268,6 +1299,7 @@
     await loadAll();
     for (const m of mods()) if (m.init) await m.init();
     render();
+    if (WM.link) WM.link.listen((d) => { WM.mods.my.linkBack(d).catch((e) => toast('연결하지 못했어요: ' + e.message, 4800)); });
     setTimeout(() => { checkUpdate(); }, 4000);
     notifyLater();
     // 앱으로 돌아오면: 새 버전 확인, 날이 바뀌었으면 다시 그리기, 알림 다시 예약
