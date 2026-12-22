@@ -17,7 +17,7 @@ async function main() {
   const port = portArg ? +portArg.split('=')[1] : 8787;
   const r = build(root);
   const mod = (await import(pathToFileURL(r.file).href)).default;
-  let env = { APP_KEY: process.env.APP_KEY, NOTION_TOKEN: process.env.NOTION_TOKEN, NOTION_MAP: process.env.NOTION_MAP };
+  let env = { APP_KEY: process.env.APP_KEY, NOTION_TOKEN: process.env.NOTION_TOKEN, NOTION_MAP: process.env.NOTION_MAP, CLAUDE_API_KEY: process.env.CLAUDE_API_KEY };
   if (fake) {
     const { createFakeNotion } = require('../tests/fake_notion.js');
     const map = JSON.parse(fs.readFileSync(path.join(root, 'server', 'notion_map.example.json'), 'utf8'));
