@@ -1477,6 +1477,14 @@ test('계획: 다른 요일에 해도 밀린 계획이 채워지고, 조금 더 
   const skip = core.planWeek(PPLAN, { skip: [1] }, [], PMON, '2026-12-22', {});
   eq([sesOf(skip, 1).st, skip.p, skip.owe.length], ['skip', 17, 0]);
 });
+test('계획: 풋살 날에 자전거를 20분 넘게 타면 대신 한 것으로 보고, 앞날 풋살은 채우지 않는다', () => {
+  const bike = (date, min) => pday(date, [{ name: '스피닝 (실내 자전거)', note: '', sets: [{ kg: null, reps: null, sec: min * 60, km: null, type: 'n' }] }]);
+  const v = core.planWeek(PPLAN, {}, [bike('2026-12-23', 40)], PMON, '2026-12-23', {});
+  eq([sesOf(v, 3).st, sesOf(v, 3).bySub, sesOf(v, 6).d], ['good', true, 0]);
+  assert.equal(sesOf(core.planWeek(PPLAN, {}, [bike('2026-12-23', 10)], PMON, '2026-12-23', {}), 3).d, 0, '10분은 대체로 보지 않는다');
+  assert.equal(sesOf(core.planWeek(PPLAN, {}, [bike('2026-12-22', 40)], PMON, '2026-12-22', {}), 3).d, 0, '전날 탄 것은 풋살을 채우지 않는다');
+  assert.equal(sesOf(core.planWeek(PPLAN, {}, [bike('2026-12-25', 40)], PMON, '2026-12-25', {}), 3).doneDate, '2026-12-25');
+});
 test('계획: 노션 표 계획은 표의 무게, 앱 계획은 지난 실적으로 무게가 오른다', () => {
   const e = pe('벤치 프레스 (바벨)', 3, 5, 77.5), past = [{ date: '2026-12-15', sets: reps(3, 80, 12) }];
   eq([core.planTarget(e, past, 'kg', true).kg, core.planTarget(e, past, 'kg', true).src], [77.5, 'plan']);
