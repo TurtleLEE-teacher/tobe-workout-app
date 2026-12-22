@@ -669,12 +669,12 @@ test('Worker: 앱 키 없거나 틀리면 401, 설정이 없으면 500', async (
 test('Worker: health, goals, 길 없음', async () => {
   const w = await loadWorker(); const env = newEnv(); const fake = seedFake();
   try {
-    eq((await call(w, env, '/api/health')).json, { ok: true, notion: true });
+    eq((await call(w, env, '/api/health')).json, { ok: true, notion: true, ai: false });
     eq((await call(w, env, '/api/goals')).json.goals, ['스쿼트', '벤치프레스', '랫풀다운(머신)', '풋살', '케이블 크런치']);
     assert.equal((await call(w, env, '/api/nothing')).status, 404);
     assert.ok(fake.calls.every((c) => c.headers.Authorization === 'Bearer test-token-1' && c.headers['Notion-Version']));
     globalThis.fetch = async () => new Response('{}', { status: 500 });
-    eq((await call(w, env, '/api/health')).json, { ok: true, notion: false });
+    eq((await call(w, env, '/api/health')).json, { ok: true, notion: false, ai: false });
   } finally { globalThis.fetch = realFetch; }
 });
 test('Worker: commit 새 날짜는 POST, 속성 이름표대로', async () => {
@@ -1211,7 +1211,83 @@ test('native: 웹판에서는 공유 그림도 false', async () => {
 });
 test('처리방침: 체중, 알림, 공유 그림, 의견 메일을 적고 서버로 보내지 않는다고 밝힌다', () => {
   const p = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', 'v1.5', 'Version 1.5', '연결 키가 없으면', 'Without a key']) assert.ok(p.includes(w) || (w === '연결 키가 없으면' && p.includes('키가 없으면 앱은')), w);
+  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', 'v1.6', 'Version 1.6', '연결 키가 없으면', 'Without a key']) assert.ok(p.includes(w) || (w === '연결 키가 없으면' && p.includes('키가 없으면 앱은')), w);
+});
+
+// ============ 19. 0.7.0: 글로 적기 (클로드 AI) (2026-12-22) ============
+const exdbA = require(path.join(root, 'www', 'js', 'exdb.js'));
+const aiSet = (o) => ({ times: 1, warmup: false, weight: null, unit: '', reps: null, km: null, min: null, sec: null, ...o });
+const aiEx = (raw, name, sets, o) => ({ raw, name, listed: true, part: '가슴', kind: 'w', note: '', sets, ...(o || {}) });
+const aiOut = (o) => ({ date: '', time: '', note: '', exercises: [], futsal: false, extra: { km: null, min: null, steps: null }, unread: [], ...o });
+const aiOpt = (t, o) => ({ text: t, today: '2026-12-22', canon: exdbA.canon, known: (n) => !!exdbA.find(n), unitOf: () => 'kg', ...(o || {}) });
+test('textNumbers: 숫자, 쉼표, 한글 숫자를 읽는다', () => {
+  const n = core.textNumbers('45 12,10,8 / 40.9kg 삼십오 킬로 열두 개 네 세트, 걸음 13,200, 백이십 파운드 스무 번');
+  for (const v of [45, 12, 10, 8, 40.9, 35, 4, 13200, 120, 20]) assert.ok(n.has(v), String(v));
+  assert.equal(core.textNumbers('이번 주는 오전에 일이 많아서 쉬었어요').size, 0);
+});
+test('fromAi: 말로 쓴 글은 세트를 펴고 사전 이름으로 맞춘다', () => {
+  const t = '어제 벤치 60에 10개 3세트 렛풀 45로 12 10 8 런닝머신 20분 3키로 풋살 2시간 13200보';
+  const r = core.fromAi(aiOut({ date: '2026-12-21', futsal: true, extra: { km: null, min: 120, steps: 13200 }, exercises: [
+    aiEx('벤치', '벤치 프레스 (바벨)', [aiSet({ times: 3, weight: 60, reps: 10 })]),
+    aiEx('렛풀', '랫 풀다운 (머신)', [aiSet({ weight: 45, reps: 12 }), aiSet({ weight: 45, reps: 10 }), aiSet({ weight: 45, reps: 8 })], { part: '등' }),
+    aiEx('런닝머신', '트레드밀 (러닝머신)', [aiSet({ km: 3, min: 20 })], { part: '유산소', kind: 'c' }),
+  ] }), aiOpt(t));
+  assert.equal(r.date, '2026-12-21'); assert.equal(r.futsal, true); assert.equal(r.min, 120); assert.equal(r.steps, 13200); assert.equal(r.hevy, false);
+  eq(r.exercises.map((e) => [e.name, e.known, e.sets.length]), [['벤치 프레스 (바벨)', true, 3], ['랫 풀다운 (머신)', true, 3], ['트레드밀 (러닝머신)', true, 1]]);
+  assert.ok(r.exercises.every((e) => e.sets.every((s) => s.ok)));
+  assert.equal(r.exercises[2].sets[0].sec, 1200);
+});
+test('fromAi: 글에 없는 숫자는 ok 가 꺼진다, 앞날 날짜는 버린다', () => {
+  const r = core.fromAi(aiOut({ date: '2026-12-25', exercises: [aiEx('벤치', '벤치 프레스 (바벨)', [aiSet({ weight: 60, reps: 10 }), aiSet({ weight: 65, reps: 10 })])] }), aiOpt('벤치 60 10개, 조금 올려서 10개'));
+  eq(r.exercises[0].sets.map((s) => s.ok), [true, false]); assert.equal(r.date, '');
+});
+test('fromAi: 파운드는 kg 로 바꾸고, 단위가 없으면 그 종목이 쓰던 단위로 본다', () => {
+  const e = [aiEx('암풀다운', '스트레이트 암 풀다운 (케이블)', [aiSet({ times: 2, weight: 50, unit: 'lb', reps: 15 })]), aiEx('랫풀다운 머신', '랫 풀다운 (머신)', [aiSet({ weight: 90, reps: 8 })])];
+  const r = core.fromAi(aiOut({ exercises: e }), aiOpt('암풀다운 50파운드 15개 2세트, 랫풀다운 머신 90 8', { unitOf: (n) => (/랫/.test(n) ? 'lb' : 'kg') }));
+  eq(r.exercises.map((x) => [x.sets[0].kg, x.u, x.guess]), [[core.fromLb(50), 'lb', ''], [core.fromLb(90), 'lb', 'lb']]);
+  // 지난번 90lb(40.9kg)인 종목에 「45」는 45kg, 「90」은 90lb
+  const g = (w) => core.fromAi(aiOut({ exercises: [aiEx('랫풀다운 머신', '랫 풀다운 (머신)', [aiSet({ weight: w, reps: 8 })])] }), aiOpt('랫풀다운 머신 ' + w + ' 8', { unitOf: () => 'lb', lastKg: () => 40.9 })).exercises[0];
+  eq([g(45), g(90)].map((x) => [x.u, x.sets[0].kg]), [['kg', 45], ['lb', core.fromLb(90)]]);
+  assert.equal(core.toLb(r.exercises[0].sets[0].kg), 50);
+});
+test('fromAi: 헤비 공유 글은 AI 가 틀려도 코드가 읽은 세트를 쓴다', () => {
+  const t = '등 운동\n2026년 12월 22일 화요일 오후 7:02\n\n랫 풀다운 (케이블)\n세트 1: 40.9 kg x 12\n세트 2: 45.5 kg x 8\n\n풀 업\n세트 W: 10회\n세트 1: 8회\n\n@hevyapp\nhttps://hevy.com/workout/abc';
+  const hv = core.parseHevy(t); assert.equal(hv.date, '2026-12-22'); eq(hv.bad, []);
+  const r = core.fromAi(aiOut({ date: '2026-12-20', exercises: [aiEx('랫 풀다운 (케이블)', '랫 풀다운 (머신)', [aiSet({ times: 2, weight: 45.5, reps: 12 })])] }), aiOpt(t));
+  assert.equal(r.hevy, true); assert.equal(r.date, '2026-12-22'); assert.equal(r.time, '19:02'); assert.equal(r.hevyUrl, 'https://hevy.com/workout/abc');
+  eq(r.exercises.map((e) => [e.name, e.sets.map((s) => [s.kg || 0, s.reps])]), [['랫 풀다운 (케이블)', [[40.9, 12], [45.5, 8]]], ['풀 업', [[0, 10], [0, 8]]]]);
+});
+test('fromAi: AI 답이 비거나 모양이 이상해도 멈추지 않는다', () => {
+  for (const a of [null, {}, { exercises: [null, {}, { raw: '벤치' }], unread: 'x', extra: null }]) { const r = core.fromAi(a, aiOpt('아무 글')); assert.ok(Array.isArray(r.exercises)); assert.equal(r.futsal, false); }
+});
+test('Worker: /api/parse 는 앱 키와 AI 키가 있어야 하고, 앞 모델이 막히면 다음 모델로 읽는다', async () => {
+  const w = await loadWorker(); const seen = [];
+  globalThis.fetch = async (u, o) => {
+    const b = JSON.parse(o.body); seen.push({ u: String(u), key: o.headers['x-api-key'], b });
+    if (seen.length === 1) return new Response(JSON.stringify({ error: { message: 'overloaded' } }), { status: 529 });
+    return new Response(JSON.stringify({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'report', input: aiOut({ note: 'ok' }) }] }), { status: 200 });
+  };
+  const body = { text: '벤치 60 10 3세트', today: '2026-12-22', names: ['벤치 프레스 (바벨)', 3, ''], recent: ['풀 업'] };
+  try {
+    const env = newEnv({ CLAUDE_API_KEY: 'test-claude' });
+    assert.equal((await call(w, env, '/api/parse', { method: 'POST', body, key: 'wrong' })).status, 401);
+    assert.equal((await call(w, newEnv(), '/api/parse', { method: 'POST', body })).status, 503);
+    assert.equal((await call(w, env, '/api/parse', { method: 'POST', body: { ...body, text: 'ㄱ'.repeat(6001) } })).status, 400);
+    assert.equal(seen.length, 0, '막힌 요청은 AI 를 부르지 않는다');
+    const r = await call(w, env, '/api/parse', { method: 'POST', body });
+    assert.equal(r.status, 200); assert.equal(r.json.result.note, 'ok');
+    assert.equal(seen.length, 2); assert.ok(seen.every((x) => x.u === 'https://api.anthropic.com/v1/messages' && x.key === 'test-claude'));
+    assert.notEqual(seen[0].b.model, seen[1].b.model);
+    assert.ok(/\[오늘\] 2026-12-22 \(화\)/.test(seen[0].b.messages[0].content) && /벤치 60 10 3세트/.test(seen[0].b.messages[0].content));
+    assert.ok(/\[종목 목록\] 벤치 프레스 \(바벨\)$/.test(seen[0].b.system[0].text));
+    assert.ok(!JSON.stringify(r.json).includes('test-claude'));
+    const lim = newEnv({ CLAUDE_API_KEY: 'k', AI_DAY_MAX: 1 }), n = seen.length;
+    assert.equal((await call(w, lim, '/api/parse', { method: 'POST', body })).status, 429); assert.equal(seen.length, n);
+  } finally { globalThis.fetch = realFetch; }
+});
+test('처리방침: 글로 적기는 연결 키가 있는 폰에서만 AI 로 보낸다고 밝힌다', () => {
+  const s = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
+  assert.ok(/글로 적기/.test(s) && /Anthropic, PBC/.test(s) && /키가 없으면 이 기능이 보이지 않고/.test(s) && /AI text entry above/.test(s));
 });
 
 // ============ 실행 ============
