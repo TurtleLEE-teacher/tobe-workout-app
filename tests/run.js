@@ -1348,7 +1348,7 @@ test('native: 웹판에서는 공유 그림도 false', async () => {
 });
 test('처리방침: 체중, 알림, 공유 그림, 의견 메일을 적고 서버로 보내지 않는다고 밝힌다', () => {
   const p = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', '버전 v1.7', 'Version 1.7', '시행일 2026-12-29', 'effective 2026-12-29', '누르지 않으면 아무것도 보내지 않습니다', 'This is off until you tap', '체중과 체성분은 보내지 않습니다', 'Body weight and body composition are never sent']) assert.ok(p.includes(w), w);
+  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', '버전 v1.8', 'Version 1.8', '시행일 2026-12-29', 'effective 2026-12-29', '누르지 않으면 아무것도 보내지 않습니다', 'This is off until you tap', '체중과 체성분은 보내지 않습니다', 'Body weight and body composition are never sent']) assert.ok(p.includes(w), w);
 });
 
 // ============ 19. 0.7.0: 글로 적기 (클로드 AI) (2026-12-22) ============
@@ -1424,7 +1424,59 @@ test('Worker: /api/parse 는 앱 키와 AI 키가 있어야 하고, 앞 모델�
 });
 test('처리방침: 글로 적기는 연결 키가 있는 폰에서만 AI 로 보낸다고 밝힌다', () => {
   const s = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  assert.ok(/글로 적기/.test(s) && /Anthropic, PBC/.test(s) && /키가 없으면\(「노션으로 연결」을 쓴 폰도\) 이 기능이 보이지 않고/.test(s) && /AI text entry above/.test(s));
+  assert.ok(/글이나 사진으로 적기/.test(s) && /Anthropic, PBC/.test(s) && /키가 없으면\(「노션으로 연결」을 쓴 폰도\) 이 기능이 보이지 않고/.test(s) && /AI text and photo entry above/.test(s) && /찍은 곳 같은 사진 속 정보는 빠집니다/.test(s));
+});
+
+// ============ 사진으로 적기 (0.9.2) ============
+const picEx = (name, sets, o) => aiEx(name, name, sets, { part: '유산소', kind: 'c', ...(o || {}) });
+const picRead = (seen, exercises, o, more) => core.fromAi({ ...aiOut({ exercises, ...(more || {}) }), seen }, { ...aiOpt(''), photo: true, ...(o || {}) });
+test('사진: 계기판 시간은 읽은 글과 맞춰 보고, 실내 자전거 거리는 메모로 옮긴다', () => {
+  const seen = 'TIME 30:15\nDISTANCE KM 9.25\nCALORIES 296\nODO 746';
+  const r = picRead(seen, [picEx('스피닝 (실내 자전거)', [aiSet({ min: 30, sec: 15, km: 9.25 })], { note: '296kcal' })]);
+  const e = r.exercises[0]; eq([e.sets[0].sec, e.sets[0].km, e.sets[0].ok, e.note], [1815, null, true, '296kcal, 계기판 거리 9.25km']); assert.equal(r.seen, seen);
+  assert.equal(picRead(seen, [picEx('스피닝 (실내 자전거)', [aiSet({ min: 45 })])]).exercises[0].sets[0].ok, false, '사진에 없는 시간');
+  const run = picRead(seen, [picEx('트레드밀 (러닝머신)', [aiSet({ min: 30, sec: 15, km: 9.25 })])]).exercises[0]; eq([run.sets[0].km, run.note], [9.25, '']);
+  assert.equal(core.fromAi(aiOut({ exercises: [picEx('스피닝 (실내 자전거)', [aiSet({ min: 40, km: 15 })])] }), aiOpt('실내 자전거 40분 15km')).exercises[0].sets[0].km, 15, '글로 적은 거리는 그대로');
+});
+test('사진: 1:05:30, 1시간 5분, 40 min 을 시간으로 읽는다', () => {
+  assert.ok(core.textSecs('1:05:30').includes(3930)); assert.ok(core.textSecs('총 1시간 5분').includes(3900)); assert.ok(core.textSecs('40 min').includes(2400)); assert.ok(core.textSecs('00:40:38').includes(2438));
+  assert.equal(picRead('운동 시간 1:05:30', [picEx('로잉 머신', [aiSet({ min: 65, sec: 30 })])]).exercises[0].sets[0].ok, true);
+});
+test('사진: 운동 앱 화면의 무게와 횟수도 읽은 글에 없으면 체크를 끈다', () => {
+  const r = picRead('벤치 프레스 (바벨)\n1 77.5 5\n2 77.5 4', [aiEx('벤치 프레스 (바벨)', '벤치 프레스 (바벨)', [aiSet({ weight: 77.5, reps: 5 }), aiSet({ weight: 77.5, reps: 4 }), aiSet({ weight: 80, reps: 3 })])]);
+  eq(r.exercises[0].sets.map((s) => s.ok), [true, true, false]);
+});
+test('사진: 긴 화면은 겹쳐 나누고, 보통 사진은 한 장으로 줄인다', () => {
+  eq(core.photoCuts(3024, 4032, 6), [{ y: 0, h: 4032, dw: 1176, dh: 1568 }]);
+  eq(core.photoCuts(1080, 2340, 6).length, 1); eq(core.photoCuts(400, 300, 6), [{ y: 0, h: 300, dw: 400, dh: 300 }]);
+  const c = core.photoCuts(1080, 6000, 6); assert.ok(c.length >= 3 && c.length <= 6);
+  assert.equal(c[0].y, 0); assert.ok(Math.abs(c[c.length - 1].y + c[c.length - 1].h - 6000) <= 2, '끝까지'); assert.ok(c.every((x, i) => !i || x.y < c[i - 1].y + c[i - 1].h), '겹친다'); assert.ok(c.every((x) => x.dw <= 1568 && x.dh <= 1568));
+  eq(core.photoCuts(1080, 20000, 1).length, 1);
+});
+test('사진: 찍은 날은 파일 이름이나 촬영 시각에서 읽고 앞날과 없는 날은 버린다', () => {
+  const d = (n, h) => core.photoDay(n, h, '2026-12-22');
+  eq([d('20261221_190201.jpg'), d('Screenshot_20261220-183100_Hevy.png'), d('IMG-2026-12-19.jpg'), d('1000012345.jpg'), d('20261225_1.jpg'), d('20261332.jpg'), d('x.jpg', 'Exif 2026:12:18 20:11:05'), d('', '')], ['2026-12-21', '2026-12-20', '2026-12-19', '', '', '', '2026-12-18', '']);
+});
+test('안드로이드: 사진 찍기는 카메라 권한 없이 카메라 앱을 부르고, 찍은 임시 파일만 지운다', async () => {
+  const s = fs.readFileSync(path.join(root, 'tools', 'patch-android.js'), 'utf8');
+  assert.ok(/<queries>/.test(s) && /android\.media\.action\.IMAGE_CAPTURE/.test(s) && !/permission\.CAMERA/.test(s));
+  const gone = [], g = { Capacitor: { isNativePlatform: () => true, Plugins: { Filesystem: { readdir: async (o) => { eq(o, { path: 'Pictures', directory: 'EXTERNAL' }); return { files: [{ name: 'JPEG_20261222_190102_1.jpg' }, { name: '내사진.jpg' }] }; }, deleteFile: async (o) => { gone.push(o.path); } } } } };
+  new Function('globalThis', fs.readFileSync(path.join(root, 'www', 'js', 'native.js'), 'utf8'))(g);
+  assert.equal(await g.WM.native.dropShots(), 1); eq(gone, ['Pictures/JPEG_20261222_190102_1.jpg']);
+  g.Capacitor.Plugins.Filesystem.readdir = async () => { throw new Error('없음'); }; assert.equal(await g.WM.native.dropShots(), 0);
+});
+test('Worker: 사진은 JPEG 만, 장 수와 크기 안에서만 받고 읽는 순서대로 보낸다', async () => {
+  const w = await loadWorker(); const seen = [];
+  globalThis.fetch = async (u, o) => { const b = JSON.parse(o.body); seen.push(b); return new Response(JSON.stringify({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'report', input: { ...aiOut({}), seen: 'TIME 40:12' } }] }), { status: 200 }); };
+  const env = newEnv({ CLAUDE_API_KEY: 'test-claude', AI_DAY_MAX: 1000 }), jpg = '/9j/' + 'A'.repeat(100), post = (b) => call(w, env, '/api/parse', { method: 'POST', body: { today: '2026-12-22', names: [], recent: [], ...b } });
+  try {
+    for (const [photos, st] of [['x', 400], [['iVBORw0KGgo'], 400], [[1], 400], [Array(7).fill(jpg), 400], [['/9j/' + 'A'.repeat(1500000)], 413], [[], 400]]) assert.equal((await post({ photos })).status, st);
+    assert.equal(seen.length, 0, '막힌 사진은 AI 를 부르지 않는다');
+    const r = await post({ photos: [jpg, jpg] }); assert.equal(r.status, 200); assert.equal(r.json.result.seen, 'TIME 40:12');
+    const b = seen[0], c = b.messages[0].content; eq(c.map((x) => x.type), ['image', 'image', 'text']); eq(c[0].source, { type: 'base64', media_type: 'image/jpeg', data: jpg });
+    assert.ok(/사진만 올렸다/.test(c[2].text)); assert.equal(b.system.length, 2); assert.equal(b.tools[0].input_schema.required[0], 'seen');
+    await post({ text: '벤치 60 10' }); assert.equal(typeof seen[1].messages[0].content, 'string'); assert.equal(seen[1].system.length, 1); assert.ok(!seen[1].tools[0].input_schema.required.includes('seen'));
+  } finally { globalThis.fetch = realFetch; }
 });
 
 // ============ 요일별 계획과 실적 (0.9.0) ============
