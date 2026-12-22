@@ -324,7 +324,7 @@
       const sub = [e.p, Q_SHORT(e.q), last ? '지난번 ' + ui.mdLabel(last.date) : ''].filter(Boolean).join(', ');
       h += '<button class="pk-row' + (on ? ' on' : '') + '" data-act="pksel" data-n="' + esc(e.n) + '"><span class="grow"><b>' + esc(e.n) + '</b><span class="xs muted">' + esc(sub) + '</span></span><i class="pk-ck">' + (on ? ui.ICON.check : '') + '</i></button>';
     }
-    if (q && !list.some((e) => ex().norm(e.n) === ex().norm(q))) {
+    if (q && !list.some((e) => ex().norm(e.n) === ex().norm(q)) && !ex().find(ex().canon(q))) { // 턱걸이처럼 사전 종목의 다른 이름이면 새로 만들지 않는다
       const parts = ['하체', '가슴', '등', '어깨', '후면어깨', '팔', '복근', '유산소'];
       h += '<div class="card soft pk-new"><div class="small"><b>「' + esc(q) + '」</b> 내 종목으로 만들기</div><div class="btnrow" style="margin-top:8px"><select class="inp sm" data-pk="part" aria-label="부위">' + parts.map((p) => '<option' + (p === P.newPart ? ' selected' : '') + '>' + p + '</option>').join('') + '</select><select class="inp sm" data-pk="m" aria-label="입력 방식">' + Object.keys(M_LABEL).map((k) => '<option value="' + k + '"' + (k === P.newM ? ' selected' : '') + '>' + M_LABEL[k] + '</option>').join('') + '</select></div><button class="btn sub sm" style="margin-top:8px" data-act="pknew">만들고 고르기</button></div>';
     }
@@ -570,7 +570,7 @@
 
   async function init() {
     const d = await store.getSetting('recDraft', null);
-    if (d && Array.isArray(d.exs)) S.rec = { ...blank(), ...d, act: {} };
+    if (d && Array.isArray(d.exs)) { S.rec = { ...blank(), ...d, act: {} }; for (const e of S.rec.exs) e.name = ui.canonName(e.name); } // 이름을 바꾸기 전에 적던 기록도 새 이름으로
     renderTimer();
   }
   WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };

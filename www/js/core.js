@@ -553,8 +553,8 @@
   const parenOf = (s) => { const m = String(s || '').match(/\(([^()]*)\)/); return m ? m[1] : ''; };
 
   // ---------- 3. 부위 ----------
-  const GAUGE_MUSCLE = [['후면어깨', /리버스 ?펙덱|페이스풀|리어/i], ['복근', /크런치|복근|플랭크|레그 ?레이즈|데드버그/i], ['어깨', /레터럴 ?레이즈|숄더/i], ['가슴', /벤치|인클라인|디클라인|펙덱|버터플라이|플라이|딥스|체스트|푸시업|decline|덤벨 ?프레스/i], ['등', /랫|로우|row|턱걸이|풀업|친업|t바|풀다운/i], ['하체', /스쿼트|레그|런지|데드|힙|카프|leg/i]];
-  const ARM_RE = /컬|curl|푸시다운|pushdown|트라이셉|삼두|이두|해머/i;
+  const GAUGE_MUSCLE = [['후면어깨', /리버스 ?(?:펙덱|플라이)|페이스 ?풀|리어/i], ['복근', /크런치|복근|플랭크|레그 ?레이즈|니 ?레이즈|데드 ?버그/i], ['어깨', /레터럴 ?레이즈|숄더|업라이트/i], ['팔', /트라이셉|벤치 ?딥|인클라인 ?(?:덤벨 ?|해머 ?)?컬/i], ['등', /체스트 ?서포티드.*로우|chest supported.*row/i], ['가슴', /벤치|인클라인|디클라인|펙덱|버터플라이|플라이|딥스|체스트|푸[시쉬] ?업|decline|덤벨 ?프레스/i], ['등', /랫|로우|row|턱걸이|풀 ?업|친 ?업|t ?바|풀 ?다운/i], ['하체', /스쿼트|레그|런지|데드|힙|카프|leg/i]];
+  const ARM_RE = /컬|curl|푸[시쉬] ?다운|pushdown|트라이셉|삼두|이두|해머/i;
   const PART_LIST = ['하체', '가슴', '등', '어깨', '후면어깨', '팔', '복근', '기타'];
   function partOf(name, userDict) {
     name = String(name || '');
@@ -619,7 +619,7 @@
   }
 
   // ---------- 유산소 종목 가려내기 ----------
-  const CARDIO_NAME = /러닝|런닝|트레드밀|treadmill|\brun|cycl|bike|사이클|싸이클|로잉|rowing|elliptical|일립티컬|걷기|워킹|walk|천국의 계단|stair|줄넘기|jump rope|수영|swim|유산소|hiking|등산/i;
+  const CARDIO_NAME = /러닝|런닝|트레드밀|treadmill|\brun|cycl|bike|사이클|싸이클|로잉|rowing|elliptical|일립티컬|걷기|워킹|walk|천국의 계단|stair|줄넘기|jump rope|수영|swim|유산소|hiking|하이킹|등산|달리기|자전거|스피닝/i;
   const isCardioSet = (s) => !!s && ((+s.km > 0) || (+s.sec > 0 && !(+s.reps > 0) && !(+s.kg > 0)));
   function isCardioExercise(name, sets) {
     if (!sets || !sets.length) return false;
@@ -1087,7 +1087,7 @@
     g = g || {};
     return { '하체': g['하체'] || 0, '가슴': g['가슴'] || 0, '등': g['등'] || 0, '어깨': (g['어깨'] || 0) + (g['후면어깨'] || 0), '팔': g['팔'] || 0, '복근': g['복근'] || 0 };
   }
-  const exKey = (name) => nz(name) + '|' + eqTag(parenOf(name));
+  const exKey = (name) => nz(name) + '|' + eqTag(parenOf(name)) + (/어시스트|assist/i.test(parenOf(name)) ? 'A' : ''); // 풀 업과 풀 업 (어시스트)는 다른 종목이다
   const hasLift = (w) => !!w && (w.exercises || []).some((ex) => !isCardioExercise(ex.name, ex.sets) && (ex.sets || []).some((s) => repsOf(s) > 0));
   function isActiveDay(w) {
     if (!w) return false;
@@ -1340,7 +1340,7 @@
   }
 
   return {
-    VERSION: '0.5.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.6.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,

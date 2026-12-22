@@ -83,6 +83,8 @@
     cal: { month: '', sel: '' }, sheetBack: null, update: null,
     // 0.5.0: 체중, 알림, 화면 색, 리포트 접기 상태, 본 성적표, 알림 줄 숨김
     weights: [], notify: { on: false, days: [1, 3, 5], time: '19:00', weekly: true, idle: true }, theme: 'blue', rpOpen: {}, rpSeen: '', hide: {}, shareHide: false,
+    // 0.6.0: 노션 동기화 버튼(마지막으로 맞춘 시각, 실패 이유, 아직 노션에 안 보낸 폰 기록 수)
+    lastSync: 0, syncErr: '', phoneOnly: 0,
   };
   const LEVELS = ['비실이', '말랑이', '보통이', '탄탄이', '근육이', '몸짱'];
   // 캐릭터 그림: img/char/{성별}{등급}{옷}.webp. 아직 없는 묶음은 남자 기본 티로 보인다
@@ -117,9 +119,34 @@
     S.rpSeen = await store.getSetting('rpSeen', '');
     S.hide = await store.getSetting('hide', {});
     S.shareHide = await store.getSetting('shareHide', false);
+    S.lastSync = await store.getSetting('lastSync', 0);
     S.configured = await api.configured();
+    await moveNames();
+    await linkGoals();
+    await countPhoneOnly();
     applyTheme();
     touch();
+  }
+  // 0.6.0 에서 종목 이름을 헤비 표기로 바꿨다. 이름으로 저장해 둔 설정(루틴, 무게 단위, 고른 부위)도 새 이름으로 옮긴다. 이미 옮겼으면 아무것도 안 한다
+  async function moveNames() {
+    let ch = false;
+    for (const r of S.routines) for (const e of r.exs || []) { const c = canonName(e.name); if (c !== e.name) { e.name = c; ch = true; } }
+    if (ch) await store.setSetting('routines', S.routines);
+    const u = { ...S.units }; ch = false;
+    for (const [o, n] of (WM.exdb && WM.exdb.OLD) || []) { const a = core.exKey(o), b = core.exKey(n); if (a !== b && u[a] && !u[b]) { u[b] = u[a]; delete u[a]; ch = true; } }
+    if (ch) { S.units = u; await store.setSetting('units', u); }
+    for (const k of Object.keys(S.parts)) { const c = canonName(k); if (c !== k && !S.parts[c]) { S.parts[c] = S.parts[k]; await store.setDict('parts', c, S.parts[k]); } }
+  }
+  // 화면은 사전 이름을 쓴다. 사전 이름이 노션 운동 목표와 이어지게 짝을 더한다(풀 업 → 턱걸이. 노션 목표 이름은 그대로)
+  async function linkGoals() {
+    let n = 0;
+    for (const g of S.goals || []) {
+      const c = canonName(g);
+      if (!c || c === g || Object.prototype.hasOwnProperty.call(S.aliases, c) || S.goals.includes(c)) continue;
+      if (core.matchGoal(c, S.goals, null).name === g) continue;
+      S.aliases[c] = g; await store.setDict('aliases', c, g); n++;
+    }
+    return n;
   }
   const sortWorkouts = () => S.workouts.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   function touch() { S.dataVer++; unitMemo.clear(); }
@@ -374,6 +401,7 @@
     const failed = S.outbox.filter((o) => o.state !== 'diff'), diffs = S.outbox.filter((o) => o.state === 'diff');
     if (failed.length) out.push(noticeLine('data-act="flush"', 'refresh', '노션에 못 보낸 기록 ' + failed.length + '건', '누르면 다시 보내요'));
     for (const d of diffs) out.push(noticeLine('data-act="opendiff" data-date="' + esc(d.date) + '"', 'notion', mdLabel(d.date) + ' 기록이 노션과 달라요', '누르면 대조해요'));
+    if (S.configured && S.phoneOnly && !hidden('phoneonly')) out.push(noticeLine('data-act="myopen" data-v="mynotion"', 'notion', '노션에 없는 폰 기록 ' + S.phoneOnly + '일', '누르면 노션으로 보낼 수 있어요', 'phoneonly'));
     if (S.rec && S.rec.exs && S.rec.exs.length) out.push(noticeLine('data-act="tab" data-v="rec"', 'pen', '기록하던 운동이 있어요', S.rec.exs.length + '종목. 누르면 이어서 기록해요'));
     // 월~수: 지난주 성적표(열어 보면 사라진다)
     const thisMon = core.mondayOf(today), lastMon = core.addDays(thisMon, -7);
@@ -406,10 +434,18 @@
     }
     return h + '</div>';
   }
+  // 노션 버튼(식단멱살 홈의 노션 버튼과 같다): 마지막으로 맞춘 시각, 도는 중, 실패하면 빨간 점. 연결 전에는 연결 화면을 연다
+  function nChipHtml() {
+    const at = S.lastSync ? new Date(S.lastSync) : null, p2 = (n) => String(n).padStart(2, '0');
+    const t = !S.configured ? '노션' : !at ? '가져오기' : at.toDateString() === new Date().toDateString() ? p2(at.getHours()) + ':' + p2(at.getMinutes()) : (at.getMonth() + 1) + '/' + at.getDate();
+    const label = !S.configured ? '노션 연결' : S.syncing ? '노션과 맞추는 중' : '노션과 지금 맞추기' + (S.syncErr ? '. 지난번에 못 했어요: ' + S.syncErr : at ? '. 마지막 ' + t : '');
+    return '<button class="nsync' + (S.configured && S.syncing ? ' busy' : '') + (S.configured && S.syncErr ? ' err' : '') + '" data-act="nsync" aria-label="' + esc(label) + '">' + (S.configured && S.syncing ? ICON.refresh : ICON.notion) + '<span class="num">' + esc(t) + '</span></button>';
+  }
+  function nChipRefresh() { const b = $('#screen .nsync'); if (b) b.outerHTML = nChipHtml(); }
   function homeHtml() {
     const today = core.todayKST();
     const H = history(), w = H[H.length - 1];
-    let h = '<div class="top"><h1>' + esc(mdLabel(today)) + ' (' + esc(dowOf(today)) + ')</h1><button class="iconbtn" data-act="myopen" data-v="mynotify" aria-label="알림 설정">' + ICON.bell + '</button></div>';
+    let h = '<div class="top"><h1>' + esc(mdLabel(today)) + ' (' + esc(dowOf(today)) + ')</h1><div class="topr">' + nChipHtml() + '<button class="iconbtn" data-act="myopen" data-v="mynotify" aria-label="알림 설정">' + ICON.bell + '</button></div></div>';
     h += updCardHtml();
     h += weekStripHtml(today);
     h += noticesHtml(today);
@@ -627,8 +663,19 @@
     if (!km && !min && !steps) return null;
     return { min: min || 0, sec: 0, km: km || 0, steps: steps || 0 };
   }
+  // 노션에 쓸 종목 이름: 그 종목을 노션에서 마지막으로 부른 이름을 잇는다(화면은 풀 업, 노션은 하던 대로 턱걸이). 띄어쓰기만 다르면 화면 이름 그대로
+  function notionName(name, date) {
+    for (let i = S.workouts.length - 1; i >= 0; i--) {
+      const x = S.workouts[i];
+      if (x.date >= date) continue;
+      const e = (x.exercises || []).find((y) => y.name === name && y.src);
+      if (e) return core.nz(e.src) === core.nz(name) ? name : e.src;
+    }
+    return name;
+  }
   function buildRecord(w) {
-    const rec = core.toDayRecord(w, { userDict: partDict(), aliasDict: S.aliases, goalNames: S.goals });
+    const exs = (w.exercises || []).map((e) => { if (e.src) return e; const n = notionName(e.name, w.date); return n === e.name ? e : { ...e, src: n }; });
+    const rec = core.toDayRecord({ ...w, exercises: exs }, { userDict: partDict(), aliasDict: S.aliases, goalNames: S.goals });
     return { ...rec, exercises: w.exercises };
   }
   function pasteWorkout() {
@@ -828,11 +875,12 @@
       await saveCompare(d.date, { exists: true, diffs: d.diffs, pageUrl: d.pageUrl, choice: 'keep' });
       await clearOutbox(d.date);
       toast('노션 그대로 뒀어요');
+      autoSync({ force: true }); // 폰 기록도 노션 값으로 바꾼다
     }
     S.sheet = null; S.sheetData = null; render();
   }
-  async function flushOutbox() {
-    if (!S.configured) { toast('마이에서 노션 연결부터 해 주세요'); return; }
+  // 못 보낸 기록을 보낸다. 화면은 건드리지 않고 수만 돌려준다
+  async function sendOutbox() {
     let sent = 0, fail = 0, diff = 0;
     for (const o of [...S.outbox]) {
       if (o.state === 'diff') continue;
@@ -841,8 +889,36 @@
       const r = await syncDay(w);
       if (r.status === 'failed') fail++; else if (r.status === 'diff') diff++; else sent++;
     }
+    return { sent, fail, diff };
+  }
+  async function flushOutbox() {
+    if (!S.configured) { toast('마이에서 노션 연결부터 해 주세요'); return; }
+    const { sent, fail, diff } = await sendOutbox();
     render();
     toast(fail ? '아직 못 보낸 기록 ' + fail + '건' : diff ? '노션과 다른 기록 ' + diff + '건. 홈에서 대조해 주세요' : sent ? '보냈어요' : '보낼 기록이 없어요');
+  }
+  // 노션에 보낸 적도, 대조한 적도 없는 폰 기록(연결하기 전에 저장한 날, 다른 앱에서 가져온 날)
+  async function phoneOnlyList() {
+    const done = new Set((await store.all('compares')).map((c) => c.date)), wait = new Set(S.outbox.map((o) => o.date));
+    return S.workouts.filter((w) => w.source !== 'notion' && !done.has(w.date) && !wait.has(w.date));
+  }
+  async function countPhoneOnly() { S.phoneOnly = S.configured ? (await phoneOnlyList()).length : 0; }
+  // 누를 때만 보낸다(시험 삼아 적은 기록이 노션에 저절로 쌓이지 않게). 한 번에 40일까지
+  async function sendPhoneOnly() {
+    if (!S.configured || S.syncing) return;
+    const all = await phoneOnlyList(), list = all.slice(-40);
+    if (!list.length) { toast('보낼 기록이 없어요'); return; }
+    S.syncing = true; nChipRefresh();
+    let sent = 0, diff = 0, fail = 0, i = 0;
+    try {
+      for (const w of list) {
+        toast('노션으로 보내는 중 ' + (++i) + ' / ' + list.length, 30000);
+        const r = await syncDay(w);
+        if (r.status === 'failed') { fail++; if (fail >= 3) break; } else if (r.status === 'diff') diff++; else sent++;
+      }
+    } finally { S.syncing = false; S.sheetData = null; }
+    await countPhoneOnly(); render();
+    toast('노션으로 ' + sent + '일 보냈어요' + (diff ? '. 노션과 다른 ' + diff + '일은 홈에서 골라 주세요' : '') + (fail ? '. ' + fail + '일은 못 보냈어요' : '') + (all.length > list.length ? '. 아직 ' + (all.length - list.length) + '일 남았어요' : ''), 4800);
   }
   function compareHtml() {
     const d = S.sheetData;
@@ -863,8 +939,8 @@
     S.apiBase = base;
     S.configured = await api.configured();
     toast(S.configured ? '저장했어요' : '앱 키가 아직 없어요');
-    if (S.configured) { refreshGoals(); autoSync(); }
     $('#cfgKey').value = '';
+    if (S.configured) { await countPhoneOnly(); autoSync({ manual: true, force: true }); }
     render();
   }
   async function refreshGoals() {
@@ -874,10 +950,12 @@
   // 세트도 유산소도 풋살도 없는 행(휴식, 부상, 감기)은 운동한 날로 넣지 않는다.
   async function importRecords(from, quiet) {
     const out = $('#importOut');
-    if (!S.configured) { S.importMsg = '앱 키부터 저장해 주세요'; if (out) out.textContent = S.importMsg; return; }
+    const res = { ok: false, changed: 0, removed: 0, error: '' };
+    if (!S.configured) { S.importMsg = '연결 키부터 저장해 주세요'; if (out) out.textContent = S.importMsg; res.error = S.importMsg; return res; }
     if (!quiet) { S.importMsg = '가져오는 중'; if (out) out.textContent = S.importMsg; }
     try {
-      const recs = await api.records(from || '2026-01-01');
+      from = from || '2026-01-01';
+      const recs = await api.records(from);
       let n = 0, skip = 0, empty = 0;
       for (const r of recs) {
         const local = S.workouts.find((x) => x.date === r.date);
@@ -898,7 +976,7 @@
         const c0 = r.cardio || {};
         if (!Object.keys(r.sets || {}).length && !c0.min && !c0.km && !(r.types || []).includes('풋살')) {
           empty++;
-          if (local) { await store.del('workouts', r.date); S.workouts = S.workouts.filter((x) => x.date !== r.date); }
+          if (local) { await store.del('workouts', r.date); S.workouts = S.workouts.filter((x) => x.date !== r.date); res.removed++; }
           continue;
         }
         // 노션 AI 가 쓴 세부 기록의 엉터리 이름(세트별, 세트1, 60kg)을 고치고 사전 이름 하나로 묶는다
@@ -907,11 +985,17 @@
         const c = r.cardio || {};
         const hv = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
         const w = { date: r.date, time: r.time || '', title: '노션 기록', note: core.noteFromDetail(r.detail, exercises.length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
+        n++;
+        if (local && JSON.stringify(local) === JSON.stringify(w)) continue; // 바뀐 것이 없다
         await store.put('workouts', w);
         const i = S.workouts.findIndex((x) => x.date === r.date);
         if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
-        n++;
+        res.changed++;
       }
+      // 노션에서 지운 날은 폰에서도 지운다(노션에서 온 날만). 한꺼번에 6일 넘게 비면 읽기가 덜 된 것일 수 있어 그대로 둔다
+      const got = new Set(recs.map((r) => r.date));
+      const gone = recs.length ? S.workouts.filter((w) => w.source === 'notion' && w.date >= from && w.date <= core.todayKST() && !got.has(w.date)) : [];
+      if (gone.length <= 5) for (const w of gone) { await store.del('workouts', w.date); S.workouts = S.workouts.filter((x) => x !== w); res.removed++; }
       sortWorkouts(); touch();
       await refreshGoals();
       // 지난 기록에서 종목 이름 짝을 배운다. 직접 고른 짝은 건드리지 않는다
@@ -921,30 +1005,70 @@
         if (Object.prototype.hasOwnProperty.call(S.aliases, k)) continue;
         S.aliases[k] = la[k]; await store.setDict('aliases', k, la[k]); learned++;
       }
-      // 화면은 사전 이름을 쓴다. 사전 이름이 운동 목표와 이어지게 짝을 더한다(노션 목표 이름은 그대로)
-      for (const g of S.goals || []) {
-        const c = canonName(g);
-        if (!c || c === g || Object.prototype.hasOwnProperty.call(S.aliases, c) || (S.goals || []).includes(c)) continue;
-        if (core.matchGoal(c, S.goals, null).name === g) continue;
-        S.aliases[c] = g; await store.setDict('aliases', c, g); learned++;
-      }
-      S.importMsg = n + '일 가져왔어요' + (skip ? ', 폰 기록이 있는 ' + skip + '일은 그대로 뒀어요' : '') + (empty ? ', 쉬었던 날 ' + empty + '일은 뺐어요' : '') + '. 운동 목표 ' + S.goals.length + '개' + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
-      await store.setSetting('lastSync', Date.now());
-    } catch (e) { S.importMsg = '가져오지 못했어요: ' + e.message; }
+      learned += await linkGoals();
+      S.importMsg = '노션 기록 ' + n + '일' + (skip ? ', 폰에서 적은 ' + skip + '일' : '') + (learned ? ', 이름 짝 ' + learned + '개 배움' : '');
+      S.lastSync = Date.now(); await store.setSetting('lastSync', S.lastSync);
+      res.ok = true;
+    } catch (e) { res.error = e.message; S.importMsg = '가져오지 못했어요: ' + e.message; }
     const o2 = $('#importOut'); if (o2) o2.textContent = S.importMsg;
+    return res;
   }
   // 앱을 열 때: 처음이면 올해 기록 전부, 아니면 최근 3주를 노션에서 다시 읽는다(노션 AI 로 넣은 날도 홈에 뜨게)
   const IMPORT_VER = 5;
-  async function autoSync() {
-    if (!S.configured || S.syncing) return;
+  // 폰에서 저장해 노션에 보낸 날을 그 뒤에 노션에서 고쳤는지 본다(최근 2주). 다르면 덮지 않고 홈 위에 대조 줄을 띄운다
+  async function checkSentDays() {
+    const from = core.addDays(core.todayKST(), -14);
+    let diff = 0;
+    for (const w of S.workouts.filter((x) => x.date >= from && x.source !== 'notion')) {
+      const cp = await store.get('compares', w.date);
+      if (!cp || !cp.choice || cp.choice === 'keep') continue; // 아직 안 보낸 날, 고르는 중인 날
+      const pv = await api.save('preview', buildRecord(w));
+      if (!pv.exists || !pv.diffs.length) continue;
+      await saveCompare(w.date, { exists: true, diffs: pv.diffs, pageUrl: pv.pageUrl, choice: null });
+      await setOutbox(w.date, 'diff');
+      diff++;
+    }
+    return diff;
+  }
+  // 노션과 맞추기: 못 보낸 기록 보내기 → 노션 기록 읽기. 저절로 돌 때(앱을 열 때, 돌아올 때, 홈이 떠 있는 동안 5분마다)는 최근 3주만,
+  // 홈의 노션 버튼을 누르면(manual) 올해 전부를 읽고 보낸 날이 노션에서 바뀌었는지도 본다
+  let syncAt = 0;
+  async function autoSync(opts) {
+    const manual = !!(opts && opts.manual), force = !!(opts && opts.force);
+    if (!S.configured) return;
+    if (S.syncing) { if (manual) toast('지금 노션과 맞추고 있어요'); return; }
+    if (!manual && !force && Date.now() - syncAt < 120e3) return;
+    syncAt = Date.now();
     // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용). 4: 엉터리 종목 이름 고치기, 사전 이름 하나로. 5: 폰 기록에 빠진 노션 메모 채우기
     const ver = await store.getSetting('importVer', 0);
     const first = !S.workouts.some((w) => w.source === 'notion') || ver < IMPORT_VER;
-    S.syncing = true; if (first && S.tab === 'home') render();
+    S.syncing = true; nChipRefresh(); if (first && S.tab === 'home' && !S.sheet) render();
+    let out = { sent: 0, fail: 0, diff: 0 }, r = { ok: false, changed: 0, removed: 0, error: '' };
     try {
-      await importRecords(first ? '2026-01-01' : core.addDays(core.mondayOf(core.todayKST()), -21), true);
-      if (first && !/못했다/.test(S.importMsg || '')) await store.setSetting('importVer', IMPORT_VER);
-    } finally { S.syncing = false; if (!S.sheet && (S.tab === 'home' || S.tab === 'report' || S.tab === 'cal')) render(); } // 기록, 마이에서 쓰는 중이면 다시 그리지 않는다
+      if (S.outbox.some((o) => o.state !== 'diff')) out = await sendOutbox();
+      r = await importRecords(first || manual ? '2026-01-01' : core.addDays(core.mondayOf(core.todayKST()), -21), true);
+      if (r.ok && first) await store.setSetting('importVer', IMPORT_VER);
+      if (r.ok && manual) out.diff += await checkSentDays();
+      await countPhoneOnly();
+      S.syncErr = r.ok ? (out.fail ? '못 보낸 기록 ' + out.fail + '건' : '') : r.error;
+    } catch (e) { r.ok = false; r.error = e.message; S.syncErr = e.message; }
+    finally {
+      S.syncing = false;
+      const moved = first || manual || r.changed || r.removed || out.sent || out.diff;
+      if (!S.sheet && S.tab === 'home' && moved) render();
+      else if (!S.sheet && moved && (S.tab === 'report' || S.tab === 'cal')) render(); // 기록, 마이에서 쓰는 중이면 다시 그리지 않는다
+      else nChipRefresh();
+      if (S.sheet === 'mynotion' && !(($('#cfgKey') || {}).value)) renderSheet();
+    }
+    const say = [];
+    if (out.sent) say.push('노션으로 ' + out.sent + '일 보냈어요');
+    if (r.changed) say.push('노션에서 ' + r.changed + '일 가져왔어요');
+    if (r.removed) say.push('노션에 없는 ' + r.removed + '일을 지웠어요');
+    if (out.diff) say.push('노션과 다른 ' + out.diff + '일은 홈에서 골라 주세요');
+    if (!r.ok) { if (manual) toast('노션과 맞추지 못했어요: ' + r.error, 4800); }
+    else if (out.fail) { if (manual) toast('아직 못 보낸 기록 ' + out.fail + '건', 4800); }
+    else if (say.length) toast(say.join('. '), 4800);
+    else if (manual) toast('노션과 같아요. 새로 바뀐 게 없어요');
   }
   async function checkHealth() {
     const out = $('#healthOut');
@@ -1035,7 +1159,8 @@
       else if (act === 'overwrite') await resolveCompare('overwrite');
       else if (act === 'keep') await resolveCompare('keep');
       else if (act === 'health') await checkHealth();
-      else if (act === 'import') await importRecords('2026-01-01');
+      else if (act === 'nsync') { if (S.configured) await autoSync({ manual: true }); else openSheet('mynotion'); }
+      else if (act === 'nsendphone') await sendPhoneOnly();
       else if (act === 'rest') await toggleRest();
       else if (act === 'score') openSheet('score', { monday: ds.mon || ds.m });
       else if (act === 'toastact') await toastAct();
@@ -1102,12 +1227,11 @@
     notifyLater();
     // 앱으로 돌아오면: 새 버전 확인, 날이 바뀌었으면 다시 그리기, 알림 다시 예약
     let lastDay = core.todayKST();
-    if (WM.native && WM.native.onResume) WM.native.onResume(() => { checkUpdate(); notifyLater(); if (core.todayKST() !== lastDay) { lastDay = core.todayKST(); if (!S.sheet) render(); } });
-    if (S.configured) {
-      refreshGoals();
-      if (S.outbox.some((o) => o.state !== 'diff')) flushOutbox();
-      autoSync();
-    }
+    if (WM.native && WM.native.onResume) WM.native.onResume(() => { checkUpdate(); notifyLater(); autoSync(); if (core.todayKST() !== lastDay) { lastDay = core.todayKST(); if (!S.sheet) render(); } });
+    autoSync();
+    // 화면으로 돌아왔을 때(2분에 한 번까지), 홈이 떠 있는 동안 5분마다 노션과 맞춘다(식단멱살과 같은 방식)
+    doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'visible') autoSync(); });
+    setInterval(() => { if (doc.visibilityState === 'visible' && S.tab === 'home' && !S.sheet && Date.now() - syncAt > 300e3) autoSync(); }, 60e3);
   }
   const start = () => init().catch((e) => { const t = $('#toast'); if (t) { t.textContent = '시작하지 못했어요: ' + e.message; t.hidden = false; } });
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else setTimeout(start, 0);
