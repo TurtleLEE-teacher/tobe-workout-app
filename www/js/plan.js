@@ -78,6 +78,7 @@
   };
   function stText(s) {
     if (s.at !== s.date) return ui.dowOf(s.at) + '요일에 ' + (s.at < s.date ? '당겨서' : '미뤄서') + ' 했어요';
+    if (s.bySub) return '다른 유산소로 했어요';
     if (s.k === 'cardio' && s.byAlt) return '맨몸 운동으로 했어요';
     if (s.st === 'miss' && s.date < thisMon()) return s.k === 'cardio' ? '기록이 없어요' : '못 했어요'; // 끝난 주는 밀린 것이 아니다
     return s.k === 'cardio' && s.st === 'good' ? '했어요' : ST[s.st];

@@ -1502,6 +1502,12 @@
       const cardio = hasCardio(w), okc = (s) => s.k === 'cardio' && !s.d && (s.fut ? !!w.futsal : cardio);
       const c1 = ses.find((s) => okc(s) && s.date === w.date) || ses.find((s) => okc(s));
       if (c1) { c1.d = 1; c1.doneDate = w.date; c1.skip = false; }
+      // 풋살 날에 자전거, 로잉 같은 다른 유산소를 했으면 대신 한 것으로 본다(그날 20분, 밀린 풋살은 30분부터. 앞날 풋살은 채우지 않는다)
+      if (cardio && !w.futsal && !c1) {
+        const co = cardioOf(w), m = co.min || (co.km ? co.km * 6 : 0), futs = ses.filter((s) => s.k === 'cardio' && s.fut && !s.d && !s.skip);
+        const c3 = futs.find((s) => s.date === w.date && m >= 20) || futs.find((s) => s.date < w.date && !s.opt && m >= 30);
+        if (c3) { c3.d = 1; c3.doneDate = w.date; c3.bySub = true; }
+      }
       // 풋살을 못 가면 하는 맨몸 운동(alt)
       const c2 = !w.futsal && ses.find((s) => s.k === 'cardio' && !s.d && s.alt && s.date === w.date);
       if (c2 && pool.some((q) => q.n > 0 && c2.alt.some((e) => exKey(e.n) === q.key))) { c2.d = 1; c2.doneDate = w.date; c2.byAlt = true; }
@@ -1671,7 +1677,7 @@
   }
 
   return {
-    VERSION: '0.9.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.9.1', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine, textNumbers, fromAi,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
