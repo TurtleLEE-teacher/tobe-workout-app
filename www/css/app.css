@@ -86,6 +86,11 @@ input, select, textarea { outline: none; }
 .inp:focus { border-color: var(--pri); }
 textarea.inp { min-height: 160px; resize: vertical; line-height: 1.5; }
 textarea.inp.short { min-height: 72px; }
+textarea.inp.aitext { min-height: 112px; }
+.airaw { white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.spin { display: inline-flex; margin-right: 8px; }
+.spin .ico { width: 20px; height: 20px; animation: nspin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin .ico { animation: none; } }
 .inp.sm { min-height: 40px; padding: 8px; font-size: 15px; }
 .seg { display: flex; gap: 8px; margin: 0 16px 12px; }
 .seg button { flex: 1; height: 48px; border-radius: var(--r2); background: #fff; color: var(--ink2); font-weight: 700; font-size: 16px; box-shadow: var(--sh); }
