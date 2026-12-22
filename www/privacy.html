@@ -25,7 +25,7 @@
 <main>
 <p class="lang"><a href="#en">English</a></p>
 <h1>운동멱살 개인정보 처리방침</h1>
-<p class="meta">버전 v1.4, 시행일 2026-12-22, 운영: 터틀리(TurtleLEE)</p>
+<p class="meta">버전 v1.5, 시행일 2026-12-22, 운영: 터틀리(TurtleLEE)</p>
 
 <p>터틀리(TurtleLEE)는 운동 기록 앱 「운동멱살」(안드로이드 앱과 웹판)을 운영합니다.</p>
 <p>이 방침은 운동멱살이 어떤 정보를 어디에 두고, 어떻게 지우는지 알려 드립니다.</p>
@@ -60,7 +60,8 @@
   <li>마이 &gt; 백업과 내보내기 &gt; 백업 파일 내보내기를 누르면 기록을 파일(JSON) 하나로 만듭니다.</li>
   <li>파일은 사용자가 고른 곳(폰 저장소, 구글 드라이브 등)에 저장됩니다. 운영자는 이 파일을 받지 않습니다.</li>
   <li>파일을 다른 사람에게 보내면 그 사람이 내 운동 기록을 볼 수 있으니 조심해 주세요.</li>
-  <li>마이 &gt; 백업과 내보내기 &gt; 노션용 CSV 내보내기도 같습니다. 파일은 폰에만 만들어지고, 사용자가 자기 노션에 직접 올립니다. 앱은 노션으로 기록을 보내지 않고, 운영자는 이 파일을 받지 않습니다.</li>
+  <li>마이 &gt; 백업과 내보내기 &gt; 노션용 CSV 내보내기도 같습니다. 파일은 폰에만 만들어지고, 사용자가 자기 노션에 직접 올립니다. 운영자는 이 파일을 받지 않습니다.</li>
+  <li>노션 연결의 자동 맞추기는 운영자에게 연결 키를 받아 넣었을 때만 켜집니다. 지금은 운영자 본인의 노션에만 이어져 있고 다른 사람에게 키를 주지 않습니다. 키가 없으면 앱은 기록을 서버나 노션으로 보내지 않습니다.</li>
   <li>노션 템플릿은 운영자가 노션에 공개한 빈 표입니다. 복제하면 사용자의 노션 워크스페이스에 사본이 생깁니다. 그 사본과 거기 넣은 기록은 노션(Notion Labs, Inc., 미국)의 정책에 따라 처리되고, 운영자는 볼 수 없습니다.</li>
 </ul>
 
@@ -127,6 +128,7 @@
 
 <h2>14. 방침이 바뀔 때</h2>
 <p>기능이 바뀌어 받는 정보가 생기면(예: 계정 백업) 시행 7일 전에 앱 안 공지와 이 페이지로 알립니다.</p>
+<p>v1.5(2026-12-22): 홈에 노션 버튼이 생겨, 연결 키가 없으면 기록을 보내지 않는다는 점을 적었습니다(2항). 받는 정보는 바뀌지 않았습니다.</p>
 <p>v1.4(2026-12-22): 체중과 체성분 기록, 운동 알림(요일, 쉰 날, 월요일 성적표), 공유 그림, 의견 보내기(메일 초안), 화면 색을 적었습니다(1, 4, 5항). 운영자 서버가 받는 정보는 바뀌지 않았습니다.</p>
 <p>v1.3(2026-12-19): 설치 파일로 설치한 앱의 새 버전 확인(5항)을 적고, 메뉴 이름(백업과 내보내기)을 바꿨습니다. 받는 정보는 바뀌지 않았습니다.</p>
 <p>v1.2(2026-12-18): 노션용 CSV 내보내기, 노션 템플릿, CSV 파일 가져오기를 적었습니다. 받는 정보는 바뀌지 않았습니다.</p>
@@ -136,7 +138,7 @@
 
 <section id="en" lang="en">
 <h1>Undong Meoksal Privacy Policy</h1>
-<p class="meta">Version 1.4, effective 2026-12-22, operated by TurtleLEE</p>
+<p class="meta">Version 1.5, effective 2026-12-22, operated by TurtleLEE</p>
 <div class="box">
   <ul>
     <li>No account. You use the app without signing in.</li>
@@ -150,7 +152,7 @@
 <h2>What stays on your phone</h2>
 <p>Workout records (date, time, exercise name, weight, reps, set completion, warm-up flag, cardio time and distance, notes), goals and settings, saved routines and custom exercises, body weight (with body fat and skeletal muscle if you enter them), notification and screen color settings. Workout records and body weight may relate to health, so they never leave your phone.</p>
 <h2>Backup file</h2>
-<p>Export backup file creates one JSON file saved where you choose. We never receive it.</p>
+<p>Export backup file creates one JSON file saved where you choose. We never receive it. Automatic Notion sync works only with a connection key, which is used by the operator's own Notion and is not given to other users. Without a key the app sends no records to our server or to Notion.</p>
 <h2>Update check</h2>
 <p>Apps installed from Google Play are updated by Google Play. Apps installed from the APK file ask our server only for the latest version number when opened (at most once every 6 hours). No records or device data are sent. Tapping Update downloads the public APK from GitHub, Inc. (USA).</p>
 <h2>Notifications</h2>
