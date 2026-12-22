@@ -768,7 +768,45 @@
     const ta = $('#rawText'); if (ta) ta.value = S.paste.raw;
     reparse(); renderPasteOut();
   }
+  // ---------- 글로 적기: AI 가 읽어 종목과 세트 입력에 채운다 (0.7.0, 연결 키가 있는 폰에서만) ----------
+  function aiBoxInner() {
+    const P = S.paste, busy = !!P.busy;
+    return '<label class="field" style="margin:0"><span>글로 적기</span><textarea class="inp aitext" id="rawText" data-in="raw" spellcheck="false" placeholder="헤비에서 복사한 글을 붙여넣거나 말하듯 적어 주세요.&#10;예: 어제 벤치 60에 10개 3세트, 러닝 20분"' + (busy ? ' readonly' : '') + '>' + esc(P.raw) + '</textarea></label>' +
+      (P.err ? '<p class="small c-bad" style="margin:8px 0 0">' + esc(P.err) + '</p>' : '') +
+      '<button class="btn sub" style="margin-top:12px" data-act="airead"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span class="spin">' + ICON.refresh + '</span>AI가 읽는 중이에요' : 'AI로 채우기') + '</button>' +
+      '<p class="xs muted" style="margin:8px 0 0">적은 글을 클로드 AI로 보내 읽어요. 바로 저장하지 않고 입력란에 채워 드려요.</p>';
+  }
+  const aiBoxHtml = () => '<div class="card" id="aiBox">' + aiBoxInner() + '</div>';
+  function renderAiBox() { const el = $('#aiBox'); if (el) el.innerHTML = aiBoxInner(); }
+  async function aiRead() {
+    const P = S.paste, raw = P.raw.trim(), rec = WM.mods.rec;
+    clearTimeout(parseTimer); parseTimer = null;
+    if (P.busy) return;
+    if (!raw) { toast('운동한 내용을 먼저 적어 주세요'); return; }
+    if (!S.configured) { toast('노션 연결 키를 넣은 폰에서만 AI가 읽어요'); return; }
+    P.busy = true; P.err = ''; renderAiBox();
+    let p = null, err = '';
+    try {
+      const n = rec.names();
+      const ai = await api.parse({ text: raw, today: core.todayKST(), names: n.all, recent: n.recent });
+      p = core.fromAi(ai, { text: raw, today: core.todayKST(), canon: canonName, known: rec.known, unitOf: unitFor, lastKg: rec.lastKg });
+      if (!p.exercises.length && !p.futsal && !p.km && !p.min && !p.steps) { p = null; err = '운동 기록을 찾지 못했어요. 종목과 횟수를 넣어 다시 적어 주세요.'; }
+    } catch (e) { err = e.code ? e.message + '.' : '읽다가 문제가 생겼어요. 다시 해 주세요.'; p = null; }
+    P.busy = false;
+    if (p) {
+      const why = rec.fill(p, raw);
+      if (!why) { S.paste = { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false }; S.mode = 'session'; if (!S.sheet) { render(); if (S.tab === 'rec') root.scrollTo(0, 0); } toast(p.exercises.length ? p.exercises.length + '종목을 채웠어요. 보고 저장해 주세요' : '채웠어요. 보고 저장해 주세요'); return; }
+      err = why;
+    } else {
+      // AI 가 막혀도 헤비 글은 앱이 직접 읽을 수 있다
+      reparse();
+      if (P.parsed.exercises.length) { S.mode = 'paste'; err += ' 앱이 읽은 결과를 아래에 보여 드려요.'; }
+    }
+    P.err = err;
+    if (S.tab === 'rec' && !S.sheet) render(); else toast(err);
+  }
   function pasteHtml() {
+    if (S.configured) return '<div class="top"><h1>글로 적기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' + aiBoxHtml() + '<div id="pasteOut">' + (S.paste.err && S.paste.parsed && S.paste.parsed.exercises.length ? pasteOutHtml() : '') + '</div>';
     return '<div class="top"><h1>기록 붙여넣기</h1><button class="link" data-act="mode" data-v="session">직접 기록으로</button></div>' +
       '<div class="card"><label class="field" style="margin:0"><span>다른 운동 앱의 기록 글</span><textarea class="inp" id="rawText" data-in="raw" placeholder="여기에 붙여 넣어 주세요" spellcheck="false">' + esc(S.paste.raw) + '</textarea></label></div><div id="pasteOut">' + pasteOutHtml() + '</div>';
   }
@@ -1149,7 +1187,8 @@
     if ((act === 'myprivacy' || act === 'mynotiontpl') && WM.native && WM.native.isNative()) ev.preventDefault();
     try {
       if (act === 'tab') goTab(ds.v);
-      else if (act === 'mode') { S.mode = ds.v; render(); }
+      else if (act === 'mode') { S.mode = ds.v; S.paste.err = ''; render(); }
+    else if (act === 'airead') await aiRead();
       else if (act === 'close') { closeSheet(); render(); }
       else if (act === 'update') await startUpdate();
       else if (act === 'save') await savePaste();
@@ -1183,7 +1222,13 @@
   });
   doc.addEventListener('input', (ev) => {
     const el = ev.target, k = el.dataset && el.dataset.in;
-    if (k === 'raw') { S.paste.raw = el.value; clearTimeout(parseTimer); parseTimer = setTimeout(() => { reparse(); renderPasteOut(); }, 250); }
+    if (k === 'raw' && S.configured) {
+      // 빈 입력란에 여러 줄이 한 번에 들어오면 붙여넣은 것이다. 버튼을 누르지 않아도 바로 읽는다
+      const was = S.paste.raw.trim(); S.paste.raw = el.value;
+      // 자판에 따라 글이 나뉘어 들어오므로 조금 기다렸다 읽는다
+      if (parseTimer || (!was && el.value.trim().length >= 30 && /\n/.test(el.value.trim()))) { clearTimeout(parseTimer); parseTimer = setTimeout(() => { parseTimer = null; aiRead(); }, 600); }
+    }
+    else if (k === 'raw') { S.paste.raw = el.value; clearTimeout(parseTimer); parseTimer = setTimeout(() => { parseTimer = null; reparse(); renderPasteOut(); }, 250); }
     else if (k === 'pdate') { S.paste.date = el.value; S.paste.dateTouched = true; renderSummary(); }
     else if (k === 'ptime') { S.paste.time = el.value; S.paste.dateTouched = true; renderSummary(); }
     else if (k === 'pnote') { S.paste.note = el.value; renderSummary(); }
@@ -1214,7 +1259,7 @@
   WM.mods = WM.mods || {};
   WM.ui = {
     S, core, store, api, $, esc, toast, render, renderSheet, openSheet, closeSheet, goTab, mdLabel, dowOf, DOW, toNum, nonEmpty, ICON, LEVELS, PAGES, pageHead, checkUpdate, getChannel, appInfo, APP_BASE, PLAY_PAGE,
-    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, extrasCardio,
+    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, extrasCardio, aiBoxHtml,
     lic, TILE, THEMES, applyTheme, lastWeekReport, fold, motion, notifyLater, mmdd,
   };
 

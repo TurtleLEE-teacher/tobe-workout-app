@@ -220,6 +220,86 @@
     return out;
   }
 
+  // ---------- AI 가 읽은 결과를 입력 모양으로 (0.7.0) ----------
+  // 숫자는 AI 를 그대로 믿지 않는다. 헤비 공유 글은 코드가 읽은 세트를 쓰고, 말로 쓴 글은 원문에 없는 무게나 횟수면 ok 를 끈다(화면에서 체크가 꺼진 채로 나온다)
+  const KO_D = { 영: 0, 공: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 륙: 6, 칠: 7, 팔: 8, 구: 9 };
+  const KO_U = { 십: 10, 백: 100, 천: 1000 };
+  const KO_T = { 열: 10, 스물: 20, 스무: 20, 서른: 30, 마흔: 40, 쉰: 50 };
+  const KO_O = { 하나: 1, 한: 1, 둘: 2, 두: 2, 셋: 3, 세: 3, 넷: 4, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9 };
+  const KO_UNIT = '\\s*(?=킬로|키로|kg|파운드|개|번|회|세트|미터|보|분|초|시간)';
+  const RE_SINO = new RegExp('([영공일이삼사오육륙칠팔구십백천]+)' + KO_UNIT, 'gi');
+  const RE_NATIVE = new RegExp('(열|스물|스무|서른|마흔|쉰)?\\s*(하나|한|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉)?' + KO_UNIT, 'g');
+  function koSino(s) {
+    let total = 0, now = 0;
+    for (const c of s) { if (KO_U[c]) { total += (now || 1) * KO_U[c]; now = 0; } else now = now * 10 + KO_D[c]; }
+    return total + now;
+  }
+  // 글에 나온 숫자 모음(「삼십오 킬로」, 「열두 개」도 읽는다)
+  function textNumbers(text) {
+    const t = String(text || ''), out = new Set();
+    for (const m of t.matchAll(/\d+(?:\.\d+)?/g)) out.add(+m[0]);
+    for (const m of t.matchAll(/\d{1,3}(?:,\d{3})+/g)) out.add(+m[0].replace(/,/g, ''));
+    for (const m of t.matchAll(/(\d+),(\d)(?!\d)/g)) out.add(+(m[1] + '.' + m[2]));
+    for (const m of t.matchAll(RE_SINO)) if (m[1].length > 1 || !/^\s*[번개]/.test(t.slice(m.index + 1))) out.add(koSino(m[1])); // 「이번」의 이는 숫자가 아니다
+    for (const m of t.matchAll(RE_NATIVE)) if (m[1] || m[2]) out.add((KO_T[m[1]] || 0) + (KO_O[m[2]] || 0));
+    return out;
+  }
+  const rawKey = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const pos = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : null);
+  // o: { text, today, canon(이름), known(이름), unitOf(이름), lastKg(이름): 지난번 가장 무거운 세트 }
+  function fromAi(ai, o) {
+    ai = ai || {}; o = o || {};
+    const text = String(o.text || ''), today = o.today || todayKST();
+    const canon = o.canon || ((n) => n), known = o.known || (() => false), unitFor = o.unitOf || (() => 'kg'), lastKg = o.lastKg || (() => 0);
+    // 단위를 안 적었고 평소 파운드로 적는 종목이면, 지난번 무게에 가까운 쪽으로 본다(지난번 90lb 에 「45」면 45kg)
+    const guessUnit = (name, sets) => {
+      const top = Math.max(0, ...sets.filter((s) => s.unit !== 'lb' && s.unit !== 'kg').map((s) => pos(s.weight) || 0));
+      if (!top || unitFor(name) !== 'lb') return '';
+      const last = pos(lastKg(name));
+      if (!last) return 'lb';
+      const far = (kg) => Math.abs(Math.log(kg / last));
+      return far(top) < far(fromLb(top)) ? 'kg' : 'lb';
+    };
+    const nums = textNumbers(text);
+    // 헤비처럼 「세트 1: 60 kg x 10」 줄로 된 글이면 코드가 읽은 값이 맞다
+    const hv = parseHevy(text), hvSets = hv.exercises.reduce((a, e) => a + e.sets.length, 0);
+    const numbered = text.split('\n').filter((l) => /^\s*[\p{L}.]+\s*(?:\d+|[A-Z])\s*(?:[[(][^\])]*[\])])?\s*[:：]/u.test(l)).length;
+    const hvOk = !!hv.date && hvSets > 0 && numbered >= hvSets && !hv.bad.some((b) => b.idx >= 0 && b.why !== '세트가 없어요');
+    const left = hvOk ? hv.exercises.slice() : [];
+    const nameOf = (raw, name) => { const a = canon(name), b = canon(raw); const pick = hvOk ? [b, a] : [a, b]; for (const n of pick) if (n && known(n)) return n; return String(name || raw || '').trim(); };
+    const plain = (s) => ({ kg: s.kg, reps: s.reps, sec: s.sec, km: s.km, type: s.type === 'w' ? 'w' : 'n', ok: true });
+    const out = { date: '', time: '', hevyUrl: hv.hevyUrl || '', hevy: hvOk, note: '', exercises: [], futsal: !!ai.futsal, km: null, min: null, steps: null, unread: [] };
+    for (const e of (Array.isArray(ai.exercises) ? ai.exercises : []).slice(0, 40)) {
+      const raw = String((e && e.raw) || (e && e.name) || '').trim();
+      if (!raw) continue;
+      const name = nameOf(raw, e.name);
+      const x = { name, raw, part: e.part && e.part !== '기타' ? e.part : '', kind: ['w', 'b', 't', 'c'].includes(e.kind) ? e.kind : 'w', note: String(e.note || '').trim().slice(0, 200), known: !!known(name), u: '', guess: '', sets: [] };
+      const hi = left.findIndex((h) => rawKey(h.name) === rawKey(raw));
+      if (hi >= 0) { const h = left.splice(hi, 1)[0]; x.sets = h.sets.map(plain); x.note = h.note || x.note; out.exercises.push(x); continue; }
+      const list = (Array.isArray(e.sets) ? e.sets : []).filter(Boolean).slice(0, 40);
+      x.guess = guessUnit(name, list);
+      for (const s of list) {
+        const u = s.unit === 'lb' || s.unit === 'kg' ? s.unit : x.guess || 'kg';
+        const w = pos(s.weight), reps = pos(s.reps) ? Math.round(s.reps) : null, sec = Math.round((pos(s.min) || 0) * 60 + (pos(s.sec) || 0)) || null, km = pos(s.km);
+        if (w && !x.u) x.u = u;
+        const ok = (!w || nums.has(w)) && (!reps || nums.has(reps)) && (!km || nums.has(km) || /미터|meter|\d\s*m\b|마일|mile/i.test(text));
+        const one = { kg: w ? (u === 'lb' ? fromLb(w) : round2(w)) : null, reps, sec, km, type: s.warmup ? 'w' : 'n', ok };
+        for (let i = Math.min(20, Math.max(1, Math.round(+s.times) || 1)); i > 0 && x.sets.length < 40; i--) x.sets.push({ ...one });
+      }
+      out.exercises.push(x);
+    }
+    // AI 가 빠뜨린 헤비 종목은 코드가 읽은 대로 넣는다
+    for (const h of left) { const n = nameOf(h.name, h.name); out.exercises.push({ name: n, raw: h.name, part: '', kind: isCardioExercise(n, h.sets) ? 'c' : 'w', note: h.note || '', known: !!known(n), u: '', guess: '', sets: h.sets.map(plain) }); }
+    const d = hvOk ? hv.date : /^\d{4}-\d{2}-\d{2}$/.test(ai.date || '') ? ai.date : '';
+    if (d && d <= today && d >= addDays(today, -800)) out.date = d;
+    out.time = hvOk && hv.time ? hv.time : /^([01]\d|2[0-3]):[0-5]\d$/.test(ai.time || '') ? ai.time : '';
+    out.note = String((hvOk && hv.note) || ai.note || '').trim().slice(0, 300);
+    const x = ai.extra || {};
+    out.km = pos(x.km); out.min = pos(x.min) ? Math.round(x.min) : null; out.steps = pos(x.steps) ? Math.round(x.steps) : null;
+    out.unread = (Array.isArray(ai.unread) ? ai.unread : []).map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10).map((s) => s.slice(0, 120));
+    return out;
+  }
+
   // ---------- 2. 세부 기록 읽기 (헬스 코치 parseSetsDetail 을 그대로 옮김, 동작을 바꾸지 않는다) ----------
   // 원문의 가운뎃점 글자는 \u00b7 로 적었다(옛 기록에 남아 있는 글자를 읽기 위해서만 쓴다)
   const PAIR = /(\d+(?:\.\d+)?)\s*(?:kg)?\s*[×xX]\s*(\d+(?:\s*\/\s*\d+(?![\d.]|\s*(?:kg)?\s*[×xX]))*)(?![\d.])(?!\s*세트)/g;
@@ -1340,9 +1420,9 @@
   }
 
   return {
-    VERSION: '0.6.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.7.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
-    parseHevy, parseHevyDate, parseSetLine,
+    parseHevy, parseHevyDate, parseSetLine, textNumbers, fromAi,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
     partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf,
     matchGoal, canonicalName, nz, eqTag,

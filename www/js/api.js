@@ -20,12 +20,12 @@
     if (!c.base && root.location && root.location.protocol === 'file:') return false;
     return true;
   }
-  async function call(method, path, body) {
+  async function call(method, path, body, ms) {
     const c = await config();
     if (!c.key) throw fail('앱 키를 설정에 넣어 주세요', 'nokey');
     if (!c.base && root.location && root.location.protocol === 'file:') throw fail('서버 주소를 설정에 넣어 주세요', 'nobase');
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), ms || TIMEOUT_MS) : null;
     let res;
     try {
       res = await fetch(c.base + path, {
@@ -50,5 +50,6 @@
     goals: async () => (await call('GET', '/api/goals')).goals || [],
     records: async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || [],
     save: (mode, record) => call('POST', '/api/save', { mode, record }),
+    parse: async (body) => (await call('POST', '/api/parse', body, 58000)).result, // 글을 AI 로 읽는다(0.7.0)
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

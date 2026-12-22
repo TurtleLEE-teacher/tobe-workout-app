@@ -207,9 +207,11 @@
     ['notion', 'ink', '노션과 맞추기', ['홈 위 노션 버튼을 누르면 연결 화면이 열려요. 연결돼 있으면 바로 노션과 맞추고, 버튼에 마지막으로 맞춘 시각이 보여요.', '연결 키가 없으면 노션 템플릿과 CSV 파일로 옮길 수 있어요.']],
     ['download', 'gray', '기록 지키기', ['기록은 이 폰에만 있어요. 폰을 바꾸기 전에 마이 > 백업과 내보내기에서 백업 파일을 만들어 두세요.']],
   ];
+  const GUIDE_AI = ['spark', 'purple', '글로 적기', ['기록 화면 「글로 적기」에 헤비에서 복사한 글을 붙여넣으면 AI가 바로 읽어 종목과 세트를 채워요.', '말하듯 적고 「AI로 채우기」를 눌러도 돼요. 키보드의 음성 입력도 쓸 수 있어요.', '글에 없는 숫자는 체크를 꺼 두고 알려 드려요. 보고 고친 뒤 저장해요.']];
   function guidePage() {
     let h = ui.pageHead('사용 가이드');
-    h += GUIDE.map(([ic, t, title, lines], i) => '<details class="card gd"' + (i === 0 ? ' open' : '') + '><summary>' + lic(ic, t) + '<b class="grow">' + esc(title) + '</b>' + ICON.down + '</summary><ul>' + lines.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></details>').join('');
+    const list = S.configured ? [GUIDE[0], GUIDE_AI].concat(GUIDE.slice(1)) : GUIDE;
+    h += list.map(([ic, t, title, lines], i) => '<details class="card gd"' + (i === 0 ? ' open' : '') + '><summary>' + lic(ic, t) + '<b class="grow">' + esc(title) + '</b>' + ICON.down + '</summary><ul>' + lines.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></details>').join('');
     h += '<div class="list"><a class="li" href="' + feedbackUrl() + '" data-act="myfeedback">' + lic('mail', 'green') + '<span class="grow">더 궁금한 게 있어요<span class="sub">의견 보내기로 물어보세요</span></span><span class="lv">' + ICON.right + '</span></a></div>';
     return '<div class="panel">' + h + '</div>';
   }

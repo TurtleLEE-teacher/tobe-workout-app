@@ -10,7 +10,7 @@
   const doc = root.document;
   const $ = (s) => doc.querySelector(s);
 
-  const blank = () => ({ date: core.todayKST(), mode: 'new', exs: [], act: {}, note: '', futsal: false, km: '', min: '', steps: '', more: false });
+  const blank = () => ({ date: core.todayKST(), mode: 'new', exs: [], act: {}, note: '', futsal: false, km: '', min: '', steps: '', more: false, time: '', url: '', ai: null, over: false });
   S.rec = blank();
   S.pick = { tab: '최근', q: '', sel: [], newPart: '가슴', newM: 'w' };
   S.timer = null;
@@ -67,7 +67,7 @@
     return { kg: sv(s.kg > 0 && isLb(e) ? core.toLb(s.kg) : s.kg), reps: sv(s.reps), sec: sv(s.sec), km: sv(s.km), min: s.sec ? sv(core.round1(s.sec / 60)) : '', type: s.type === 'w' ? 'w' : 'n', done: !!done };
   }
   function prevOf(e) {
-    const p = lastOf(e.name, S.rec.date, S.rec.mode === 'new');
+    const p = lastOf(e.name, S.rec.date, S.rec.mode === 'new' && !S.rec.over); // 그날 기록을 바꾸는 중이면 그 전 기록과 견준다
     return p;
   }
   function addEx(name, n) {
@@ -227,6 +227,7 @@
     const nt = core.nextTarget(e.name, sessionsOf(e.name), e.u);
     if (!nt) return '';
     const done = e.sets.every((s) => s.done);
+    if (done && S.rec.ai) return ''; // 이미 한 운동을 글로 넣은 것이면 목표를 보일 까닭이 없다
     return '<div class="nexttg k-' + nt.kind + '"><div class="grow"><div class="small"><b>오늘 목표</b> ' + esc(nt.text) + '</div><div class="xs muted">' + esc(nt.why) + '</div></div>' +
       (done ? '' : '<button class="btn sub sm" style="flex:0 0 auto;width:auto;padding:0 12px" data-act="rnext" data-ei="' + ei + '">채우기</button>') + '</div>';
   }
@@ -235,6 +236,7 @@
     const heads = { w: [uName(e), '회'], b: ['+kg', '회'], t: ['초'], c: ['km', '분'] }[e.m] || ['kg', '회'];
     let h = '<div class="card exc"><div class="between"><div class="grow"><div class="nm">' + esc(e.name) + '</div><div class="xs muted">' + esc([e.p, M_LABEL[e.m]].filter(Boolean).join(', ')) + (prev ? ', 지난번 ' + esc(ui.mdLabel(prev.date)) : '') + '</div></div>' + (e.m === 'w' ? '<button class="link" data-act="runit" data-ei="' + ei + '" aria-label="무게 단위 바꾸기">' + (isLb(e) ? 'lb' : 'kg') + ' 단위</button>' : '') + '<button class="link" data-act="rxdel" data-ei="' + ei + '">빼기</button></div>';
     if (e.p && injuredToday().includes(e.p)) h += '<div class="xs warn" style="margin-top:4px">' + esc(e.p) + ' 부상 기간이에요. 아프면 빼고, 하면 가볍게 해요</div>';
+    if (e.note) h += '<div class="xs muted" style="margin-top:4px">메모: ' + esc(e.note) + '</div>';
     h += nextHtml(e, ei);
     h += '<table class="sets2"><thead><tr><th class="n">세트</th>' + (e.m !== 'c' ? '<th class="pv">지난번</th>' : '') + heads.map((x) => '<th>' + x + '</th>').join('') + '<th class="ck"></th></tr></thead><tbody>';
     e.sets.forEach((s, si) => { h += setRowHtml(e, ei, s, si, prev, act); });
@@ -248,6 +250,7 @@
     const R = S.rec;
     let h = '<div class="card"><label class="field" style="margin-top:0"><span>날짜</span><input class="inp" type="date" data-rin="date" value="' + esc(R.date) + '" max="' + core.todayKST() + '"></label>';
     h += '<button class="btn" data-act="pickopen">종목 고르기</button></div>';
+    if (S.configured) h += ui.aiBoxHtml();
     if (S.routines.length) {
       h += '<div class="card"><h2>내 루틴</h2><div class="recent">' + S.routines.map((r) => '<button data-act="rtstart" data-id="' + esc(r.id) + '">' + esc(r.name) + '<br><span class="xs muted">' + r.exs.length + '종목</span></button>').join('') + '</div></div>';
     }
@@ -260,7 +263,7 @@
     }
     h += extrasCardHtml();
     if (R.futsal || R.km || R.min || R.steps) h += saveBarHtml();
-    h += '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">다른 앱 기록 붙여넣기</button></div>';
+    if (!S.configured) h += '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">다른 앱 기록 붙여넣기</button></div>';
     h += '<div style="text-align:center;margin-top:8px"><label class="link" role="button">다른 앱 기록 파일 가져오기 (CSV)<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden></label></div>';
     return h;
   }
@@ -287,18 +290,83 @@
   function html() {
     const R = S.rec;
     const title = R.mode === 'edit' ? ui.mdLabel(R.date) + ' 고치기' : '운동 기록';
-    if (!R.exs.length) return '<div class="top"><h1>' + esc(title) + '</h1></div>' + startHtml();
+    if (!R.exs.length) return '<div class="top"><h1>' + esc(title) + '</h1></div>' + aiNoteHtml() + overHtml() + startHtml();
     const st = statsOf();
     let h = '<div class="top"><h1>' + esc(title) + '</h1>' + (R.mode === 'edit' ? '' : '<input class="inp sm dateinp" type="date" data-rin="date" value="' + esc(R.date) + '" max="' + core.todayKST() + '" aria-label="날짜">') + '</div>';
     h += '<div class="recsum small muted num">' + R.exs.length + '종목, 완료 ' + st.sets + '세트' + (st.vol ? ', 볼륨 ' + core.fmtInt(Math.round(st.vol)) + 'kg' : '') + '</div>';
-    h += R.exs.map(exCardHtml).join('');
-    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button></div>';
+    h += aiNoteHtml() + overHtml() + R.exs.map(exCardHtml).join('');
+    h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button>' + (S.configured && R.mode === 'new' ? '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">글로 더하기</button></div>' : '') + '</div>';
     h += extrasCardHtml();
     h += '<div class="card"><label class="field" style="margin:0"><span>메모</span><textarea class="inp short" data-rin="note" placeholder="컨디션, 특이사항">' + esc(R.note) + '</textarea></label></div>';
     h += saveBarHtml();
     return h;
   }
   function rerender() { ui.render(); renderTimer(); }
+
+  // ---------- 글로 적기: AI 가 읽은 값을 입력에 채운다 (0.7.0) ----------
+  const inDict = (n) => !!(ex().find(n) || S.myEx.some((x) => x.n === n));
+  const known = (n) => inDict(n) || !!lastOf(n, '9999-12-31', true);
+  const lastKg = (n) => { const p = lastOf(n, '9999-12-31', true); return p ? Math.max(0, ...p.sets.map((s) => +s.kg || 0)) : 0; };
+  const names = () => ({ all: [...new Set(ex().LIST.map((e) => e.n).concat(S.myEx.map((e) => e.n), historyNames()))], recent: recentNames() });
+  function modeFor(name, x) {
+    let m = known(name) ? metaOf(name).m : x.kind;
+    const reps = x.sets.some((s) => s.reps > 0), dist = x.sets.some((s) => s.km > 0), sec = x.sets.some((s) => s.sec > 0), kg = x.sets.some((s) => s.kg > 0);
+    if (reps && (m === 'c' || m === 't')) m = kg ? 'w' : 'b';
+    else if (!reps && (dist || sec) && (m === 'w' || m === 'b')) m = dist || x.kind === 'c' ? 'c' : 't';
+    return m;
+  }
+  // 못 채우면 까닭을 돌려준다
+  function fill(p, raw) {
+    const R = S.rec;
+    if (R.mode === 'edit') return '고치던 기록이 있어요. 먼저 저장하거나 그만둬 주세요.';
+    if (R.exs.length && p.date && p.date !== R.date) return ui.mdLabel(R.date) + ' 기록을 하던 중이에요. 먼저 저장하거나 버려 주세요.';
+    if (p.date) R.date = p.date;
+    const odd = [], empty = [], fresh = [], unit = [];
+    for (const x of p.exercises) {
+      const m = modeFor(x.name, x), meta = metaOf(x.name);
+      let e = R.exs.find((y) => core.exKey(y.name) === core.exKey(x.name));
+      if (e) e.sets = e.sets.filter((s) => s.done || hasValue(s));
+      else {
+        e = { name: x.name, p: x.known ? meta.p : x.part || meta.p, m, u: m === 'w' ? (x.u || ui.unitFor(x.name)) : 'kg', note: '', sets: [] };
+        R.exs.push(e);
+      }
+      for (const s of x.sets) {
+        const t = setFrom(s, false, e);
+        if (s.ok === false) { if (!odd.includes(e.name)) odd.push(e.name); }
+        else if (setReady(e, t)) t.done = true;
+        else if (!empty.includes(e.name)) empty.push(e.name);
+        e.sets.push(t);
+      }
+      if (!e.sets.length) { e.sets.push(newSet('n')); empty.push(e.name); }
+      if (x.note) e.note = [e.note, x.note].filter(ui.nonEmpty).join(' / ');
+      if (!x.known && !fresh.includes(e.name)) fresh.push(e.name);
+      if (x.guess) unit.push(e.name + ' ' + x.guess);
+    }
+    if (p.futsal) R.futsal = true;
+    for (const k of ['km', 'min', 'steps']) if (p[k]) R[k] = String(p[k]);
+    if (p.note) R.note = [R.note, p.note].filter(ui.nonEmpty).join(' / ');
+    if (p.time) R.time = p.time;
+    if (p.hevyUrl) R.url = p.hevyUrl;
+    R.over = !!p.hevy; // 헤비 글은 그날 전체라 바꾸기, 말로 쓴 글은 더하기가 기본
+    R.ai = { odd, empty, fresh, unit, unread: p.unread, raw: String(raw || '').slice(0, 6000) };
+    R.act = {};
+    saveDraft();
+    return '';
+  }
+  function aiNoteHtml() {
+    const R = S.rec, A = R.ai;
+    if (!A) return '';
+    const row = (t, list) => (list && list.length ? '<div class="small warn" style="margin-top:8px">' + t + ': ' + esc(list.join(', ')) + '</div>' : '');
+    return '<div class="card"><h2>AI가 채웠어요</h2><div class="small muted">맞는지 보고 아래 「끝내고 저장」을 눌러 주세요.</div>' +
+      row('글에 없는 숫자라 체크를 꺼 뒀어요', A.odd) + row('횟수나 시간이 비어 있어요', A.empty) + row('단위가 없어 지난번 무게를 보고 정했어요', A.unit) + row('처음 보는 종목이에요', A.fresh) + row('못 읽은 글이에요', (A.unread || []).map((x) => '「' + x + '」')) +
+      '<details class="fold" style="margin-top:8px"><summary><span class="small">적은 글</span></summary><div class="small muted airaw">' + esc(A.raw) + '</div></details></div>';
+  }
+  // 그날 기록이 이미 있으면 바꿀지 더할지 고른다
+  function overHtml() {
+    const R = S.rec;
+    if (R.mode !== 'new' || !R.ai || !S.workouts.some((x) => x.date === R.date)) return '';
+    return '<div class="card"><h2>' + esc(ui.mdLabel(R.date)) + ' 기록이 이미 있어요</h2><div class="seg2"><button class="' + (R.over ? 'on' : '') + '" data-act="rover" data-v="1">바꾸기</button><button class="' + (R.over ? '' : 'on') + '" data-act="rover" data-v="">더하기</button></div><p class="xs muted" style="margin:8px 0 0">' + (R.over ? '저장하면 그날 근력 기록을 지금 것으로 바꿔요. 풋살, 유산소, 메모는 새로 적은 게 없으면 그대로 둬요.' : '저장하면 그날 기록 뒤에 이어 붙여요.') + '</p></div>';
+  }
 
   // ---------- 종목 고르기 시트 ----------
   const PICK_TABS = () => ['최근', '전체'].concat(ex().TABS, ['내 종목']);
@@ -361,20 +429,26 @@
     const c1 = old.cardio || {}, c2 = add.cardio || {};
     const any = c1.min || c1.km || c1.steps || c2.min || c2.km || c2.steps;
     const cardio = any ? { min: (+c1.min || 0) + (+c2.min || 0), sec: (+c1.sec || 0) + (+c2.sec || 0), km: core.round2((+c1.km || 0) + (+c2.km || 0)), steps: (+c1.steps || 0) + (+c2.steps || 0) } : null;
-    return { ...old, exercises: exs, cardio, futsal: !!(old.futsal || add.futsal), note: [old.note, add.note].filter(ui.nonEmpty).join(' / '), time: old.time || add.time, source: 'manual', title: old.title || add.title };
+    return { ...old, exercises: exs, cardio, futsal: !!(old.futsal || add.futsal), note: [old.note, add.note].filter(ui.nonEmpty).join(' / '), time: old.time || add.time, source: 'manual', title: old.title || add.title, hevyUrl: old.hevyUrl || add.hevyUrl || '' };
+  }
+  // 그날 근력 기록을 통째로 바꾼다. 새 글에 풋살, 유산소, 메모가 없으면 있던 것을 남긴다
+  function replaceDay(old, w) {
+    const lift = w.exercises.length ? w.exercises : old.exercises || [];
+    const run = w.exercises.length && !w.exercises.some((e) => core.isCardioExercise(e.name, e.sets)) ? (old.exercises || []).filter((e) => core.isCardioExercise(e.name, e.sets)) : [];
+    return { ...w, exercises: lift.concat(run), cardio: w.cardio || old.cardio || null, futsal: !!(w.futsal || old.futsal), note: w.note || old.note || '', time: w.time || old.time || '', hevyUrl: w.hevyUrl || old.hevyUrl || '' };
   }
   function pendingCount() { let n = 0; for (const e of S.rec.exs) for (const s of e.sets) if (!s.done && hasValue(s)) n++; return n; }
   async function finish(force) {
     const R = S.rec;
     if (!force) { const n = pendingCount(); if (n) { ui.openSheet('recpend', { pend: n }); return; } }
-    const exs = R.exs.map((e) => ({ name: e.name, note: '', sets: e.sets.filter((s) => s.done).map((s) => toSave(e, s)).filter(Boolean) })).filter((e) => e.sets.length);
+    const exs = R.exs.map((e) => ({ name: e.name, note: e.note || '', sets: e.sets.filter((s) => s.done).map((s) => toSave(e, s)).filter(Boolean) })).filter((e) => e.sets.length);
     const cardio = ui.extrasCardio(R);
     if (!exs.length && !cardio && !R.futsal) { ui.closeSheet(); ui.toast('완료한 세트가 없어요. 세트 오른쪽 체크를 눌러 주세요'); return; }
     // 이름이 처음 보는 종목이면 부위를 기억해 둔다(사전에 없는 내 종목, 기록에만 있던 이름)
     for (const e of R.exs) if (e.p && e.p !== '유산소' && !ex().find(e.name) && core.partOf(e.name, ui.partDict()) !== e.p) { S.parts[e.name] = e.p; await store.setDict('parts', e.name, e.p); }
     const today = core.todayKST();
-    let w = { date: R.date, time: R.date === today ? core.nowKST().time : '', title: '운동 기록', note: R.note, hevyUrl: '', exercises: exs, cardio, futsal: R.futsal, source: 'manual' };
-    if (R.mode === 'new') { const old = S.workouts.find((x) => x.date === R.date); if (old) w = mergeDay(old, w); }
+    let w = { date: R.date, time: R.time || (R.date === today ? core.nowKST().time : ''), title: '운동 기록', note: R.note, hevyUrl: R.url || '', exercises: exs, cardio, futsal: R.futsal, source: 'manual' };
+    if (R.mode === 'new') { const old = S.workouts.find((x) => x.date === R.date); if (old) w = R.ai && R.over ? replaceDay(old, w) : mergeDay(old, w); }
     else { const old = S.workouts.find((x) => x.date === R.date); if (old) w = { ...old, exercises: exs, cardio, futsal: R.futsal, note: R.note, source: 'manual' }; }
     S.sheet = null; S.sheetData = null;
     const r = await ui.saveWorkout(w);
@@ -394,7 +468,7 @@
       const m = metaOf(e.name);
       const mm = core.isCardioExercise(e.name, e.sets) ? 'c' : e.sets.every((s) => !(s.reps > 0) && s.sec > 0) ? 't' : m.m === 'c' ? 'w' : m.m;
       const u = mm === 'w' ? ui.unitFor(e.name) : 'kg';
-      return { name: e.name, p: m.p, m: mm, u, sets: e.sets.map((s) => setFrom(s, true, { u })) };
+      return { name: e.name, p: m.p, m: mm, u, note: e.note || '', sets: e.sets.map((s) => setFrom(s, true, { u })) };
     });
     saveDraft();
   }
@@ -469,6 +543,7 @@
       }
       saveDraft(); rerender(); ui.toast(n ? '남은 ' + n + '세트에 목표를 넣었어요' : '채울 세트가 없어요'); return true;
     }
+    if (a === 'rover') { R.over = !!ds.v; saveDraft(); rerender(); return true; }
     if (a === 'rmore') { R.more = true; rerender(); return true; }
     if (a === 'rfinish') { await finish(false); return true; }
     if (a === 'rdoneall') {
@@ -573,5 +648,5 @@
     if (d && Array.isArray(d.exs)) { S.rec = { ...blank(), ...d, act: {} }; for (const e of S.rec.exs) e.name = ui.canonName(e.name); } // 이름을 바꾸기 전에 적던 기록도 새 이름으로
     renderTimer();
   }
-  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
+  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, fill, names, known, lastKg, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
