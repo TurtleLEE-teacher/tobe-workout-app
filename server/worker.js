@@ -132,23 +132,56 @@ function photosOf(body) {
 }
 let aiDay = { d: '', n: 0 };
 const nameList = (a, max) => (Array.isArray(a) ? a : []).filter((s) => typeof s === 'string' && s.trim()).slice(0, max).map((s) => s.replace(/\s+/g, ' ').trim().slice(0, 60));
-async function askClaude(env, m, system, user, schema) {
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), m.timeout);
+// on 이 있으면(0.11.0) 답을 흘려 받으면서 어디까지 읽었는지 알려 준다. 멈춘 채 20초가 지나면 다음 모델로 넘어간다(긴 사진은 전체 시간이 길어도 계속 읽는다)
+const LIVE_IDLE = 20000, LIVE_MAX = 100000, LIVE_STEP = 350;
+async function readLive(res, on, photo, alive) {
+  const rd = res.body.getReader(), dec = new TextDecoder();
+  let buf = '', js = '', stop = '', at = 0, was = '';
+  const step = (last) => {
+    const now = Date.now(); if (!last && now - at < LIVE_STEP) return; at = now;
+    const p = core.peekAi(js, photo), key = p.s + p.lines + '/' + p.names.length;
+    if (key !== was) { was = key; on({ s: p.s, n: p.lines, t: p.last, names: p.names.slice(-3), k: p.names.length }); }
+  };
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    alive(); buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!l.startsWith('data:')) continue;
+      let ev; try { ev = JSON.parse(l.slice(5)); } catch (e) { continue; }
+      if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'input_json_delta') js += ev.delta.partial_json || '';
+      else if (ev.type === 'message_delta' && ev.delta && ev.delta.stop_reason) stop = ev.delta.stop_reason;
+      else if (ev.type === 'error') return { status: 529 };
+    }
+    if (js) step();
+  }
+  if (stop === 'max_tokens') return { status: 413 };
+  step(true);
+  let r = null; try { r = JSON.parse(js); } catch (e) { r = null; }
+  return r && Array.isArray(r.exercises) ? { result: r } : { status: 422 };
+}
+async function askClaude(env, m, system, user, schema, on, photo) {
+  const ctl = new AbortController();
+  let tm = setTimeout(() => ctl.abort(), m.timeout);
+  const cap = on ? setTimeout(() => ctl.abort(), LIVE_MAX) : null, alive = () => { clearTimeout(tm); tm = setTimeout(() => ctl.abort(), LIVE_IDLE); };
   try {
     const res = await fetch(AI_URL, {
       method: 'POST', signal: ctl.signal,
       headers: { 'x-api-key': env.CLAUDE_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: m.model, max_tokens: 8000, system, tools: [{ name: 'report', description: '읽은 운동 기록을 입력값으로 보고한다', input_schema: schema }], messages: [{ role: 'user', content: user }], ...m.body }),
+      body: JSON.stringify({ model: m.model, max_tokens: 8000, system, tools: [{ name: 'report', description: '읽은 운동 기록을 입력값으로 보고한다', input_schema: schema, ...(on ? { eager_input_streaming: true } : {}) }], messages: [{ role: 'user', content: user }], ...m.body, ...(on ? { stream: true } : {}) }),
     });
+    if (on && res.ok && res.body && /event-stream/.test(res.headers.get('content-type') || '')) return await readLive(res, on, photo, alive);
     const j = await res.json().catch(() => ({}));
     if (!res.ok) return { status: res.status };
     if (j.stop_reason === 'max_tokens') return { status: 413 };
     const tu = (j.content || []).find((b) => b.type === 'tool_use' && b.name === 'report');
     return tu && tu.input && Array.isArray(tu.input.exercises) ? { result: tu.input } : { status: 422 };
   } catch (e) { return { status: 504 }; }
-  finally { clearTimeout(tm); }
+  finally { clearTimeout(tm); clearTimeout(cap); }
 }
-async function handleParse(env, body) {
+function parseJob(env, body) {
   if (!env.CLAUDE_API_KEY) throw new HttpError(503, 'AI 설정이 없어요');
   const text = String((body && body.text) || '').trim();
   const photos = photosOf(body);
@@ -163,14 +196,34 @@ async function handleParse(env, body) {
   if (photos.length) system.push({ type: 'text', text: AI_RULES_PHOTO });
   const ask = '[오늘] ' + today + ' (' + '일월화수목금토'[core.dowNum(today)] + ')\n[자주 하는 종목] ' + (recent.join(' / ') || '없음') + '\n[글]\n' + (text || '없음(사진만 올렸다)');
   const user = photos.length ? photos.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })).concat({ type: 'text', text: ask }) : ask;
+  return { photo: !!photos.length, system, user, schema: photos.length ? AI_SCHEMA_PHOTO : AI_SCHEMA };
+}
+async function runParse(env, job, on) {
+  const { system, user, photo } = job;
   let last = 0;
   for (const m of AI_MODELS) {
-    const r = await askClaude(env, m, system, user, photos.length ? AI_SCHEMA_PHOTO : AI_SCHEMA);
+    if (last && on) on({ s: 'again' });
+    const r = await askClaude(env, m, system, user, job.schema, on, photo);
     if (r.result) return { ok: true, result: r.result, model: m.model };
     last = r.status;
     if (last === 401 || last === 403) break;
   }
-  throw new HttpError(502, last === 413 ? (photos.length ? '사진에 적힌 것이 너무 많아요. 나눠서 올려 주세요' : '글이 너무 길어요. 하루치씩 나눠 넣어 주세요') : last === 401 || last === 403 ? 'AI 키를 확인해 주세요' : 'AI 가 대답하지 않았어요. 잠시 뒤 다시 해 주세요');
+  throw new HttpError(502, last === 413 ? (photo ? '사진에 적힌 것이 너무 많아요. 나눠서 올려 주세요' : '글이 너무 길어요. 하루치씩 나눠 넣어 주세요') : last === 401 || last === 403 ? 'AI 키를 확인해 주세요' : 'AI 가 대답하지 않았어요. 잠시 뒤 다시 해 주세요');
+}
+
+// 한 줄에 하나씩 알린다(NDJSON): got 받음, see 사진 글자, fill 종목, again 다른 AI 로 다시, tick 살아 있음, done 결과, fail 까닭
+function liveParse(env, job) {
+  const enc = new TextEncoder(), { readable, writable } = new TransformStream(), w = writable.getWriter();
+  let line = Promise.resolve();
+  const say = (o) => (line = line.then(() => w.write(enc.encode(JSON.stringify(o) + '\n'))).catch(() => { /* 폰이 끊었다 */ }));
+  const tick = setInterval(() => say({ s: 'tick' }), 5000);
+  (async () => {
+    say({ s: 'got' });
+    try { const r = await runParse(env, job, say); await say({ s: 'done', result: r.result, model: r.model }); }
+    catch (e) { await say({ s: 'fail', status: e instanceof HttpError ? e.status : 500, error: e instanceof HttpError ? e.message : '서버 오류' }); }
+    finally { clearInterval(tick); await w.close().catch(() => { /* 이미 닫힘 */ }); }
+  })();
+  return new Response(readable, { status: 200, headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', ...CORS } });
 }
 
 // ---------- 길 ----------
@@ -208,7 +261,8 @@ async function handleApi(request, env, url) {
     if (path === '/api/parse' && request.method === 'POST') {
       let body;
       try { body = await request.json(); } catch (e) { throw new HttpError(400, '몸통이 JSON 이 아니에요'); }
-      return json(await handleParse(env, body));
+      const job = parseJob(env, body);
+      return body.live ? liveParse(env, job) : json(await runParse(env, job));
     }
     return json({ ok: false, error: '없는 길' }, 404);
   } catch (e) {
