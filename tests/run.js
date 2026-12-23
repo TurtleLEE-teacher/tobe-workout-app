@@ -1264,7 +1264,7 @@ test('화면 글은 해요체(식단멱살과 같은 말투): 다체 문장 끝�
   }
   const END = /(한다|된다|있다|없다|했다|였다|이다|않다|진다|린다|른다|는다|었다|았다|뒤다|왔다|났다|켰다|냈다|썼다|웠다|렸다|다르다|틀리다|아니다|센다|본다|둔다|보자)(?=$|[\s.,)!?<:(])/;
   const bad = [];
-  for (const f of ['app.js', 'rec.js', 'cal.js', 'my.js', 'core.js', 'api.js', 'native.js', 'fresh.js', 'notify.js', 'share.js', 'body.js']) {
+  for (const f of ['app.js', 'rec.js', 'cal.js', 'my.js', 'core.js', 'api.js', 'native.js', 'fresh.js', 'notify.js', 'share.js', 'body.js', 'vol.js', 'evid.js']) {
     for (const s of literals(fs.readFileSync(path.join(root, 'www', 'js', f), 'utf8'))) { const t = s.replace(/<[^>]*>/g, ' '); if (/[가-힣]/.test(t) && END.test(t)) bad.push(f + ': ' + t.slice(0, 40)); }
   }
   eq(bad, []);
@@ -1348,7 +1348,7 @@ test('native: 웹판에서는 공유 그림도 false', async () => {
 });
 test('처리방침: 체중, 알림, 공유 그림, 의견 메일을 적고 서버로 보내지 않는다고 밝힌다', () => {
   const p = fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8');
-  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', '버전 v1.8', 'Version 1.8', '시행일 2026-12-29', 'effective 2026-12-29', '누르지 않으면 아무것도 보내지 않습니다', 'This is off until you tap', '체중과 체성분은 보내지 않습니다', 'Body weight and body composition are never sent']) assert.ok(p.includes(w), w);
+  for (const w of ['체중', '알림', '공유 그림', '의견 보내기', '버전 v1.9', 'Version 1.9', '시행일 2026-12-29', 'effective 2026-12-29', '누르지 않으면 아무것도 보내지 않습니다', 'This is off until you tap', '체중과 체성분은 보내지 않습니다', 'Body weight and body composition are never sent']) assert.ok(p.includes(w), w);
 });
 
 // ============ 19. 0.7.0: 글로 적기 (클로드 AI) (2026-12-22) ============
@@ -1742,6 +1742,71 @@ test('Worker: 인바디 사진은 앱 키가 있어야 읽고, 앞 모델이 막
     assert.equal((await call(w, env, '/api/body-photo', { method: 'POST', key: false, body: { photos: [jpg] } })).status, 401); assert.equal((await call(w, env, '/api/body-photo', { method: 'POST', body: {} })).status, 400); assert.equal(seen.length, 0);
     const r = await call(w, env, '/api/body-photo', { method: 'POST', body: { photos: [jpg] } }); eq([r.status, r.json.result], [200, out]); assert.notEqual(seen[0].model, seen[1].model); assert.equal(seen[1].messages[0].content[0].type, 'image'); assert.ok(seen[1].tools[0].input_schema.properties.weight);
   } finally { globalThis.fetch = realFetch; }
+});
+
+// ============ 총볼륨, 유산소, 복근 (0.13.0) ============
+const evid = require(path.join(root, 'www', 'js', 'evid.js'));
+const lift = (date, ...exs) => ({ date, exercises: exs });
+test('볼륨: 워밍업을 빼고, 풀 업과 딥스는 몸무게만큼, 어시스트는 도움 무게를 뺀다', () => {
+  const W = [{ date: '2026-11-01', kg: 70 }, { date: '2026-12-10', kg: 72 }];
+  assert.equal(core.dayVol(lift('2026-12-01', mkEx('벤치 프레스 (바벨)', [set(40, 10, 'w'), set(60, 10), set(60, 8)])), W), 1080);
+  assert.equal(core.exLoadVol('풀 업', [set(null, 10)], 70), 700);
+  assert.equal(core.exLoadVol('풀 업', [set(10, 5)], 70), 400);
+  assert.equal(core.exLoadVol('풀 업 (어시스트)', [set(20, 10)], 70), 500);
+  assert.equal(core.exLoadVol('푸시 업', [set(null, 10)], 80), 520);
+  assert.equal(core.exLoadVol('풀 업', [set(null, 10)], 0), 0); // 체중을 모르면 0
+  eq([core.bwAt(W, '2026-10-01'), core.bwAt(W, '2026-12-01'), core.bwAt(W, '2026-12-20'), core.bwAt([], '2026-12-20')], [70, 70, 72, 0]);
+});
+test('볼륨: 한 주를 부위로 나누고, 벤치는 팔과 어깨에 간접 0.5세트를 더한다', () => {
+  const v = core.weekVol([lift('2026-12-15', mkEx('벤치 프레스 (바벨)', [set(60, 10), set(60, 10)]), mkEx('랫 풀다운 (케이블)', [set(40, 10), set(40, 10)])), lift('2026-12-22', mkEx('스쿼트 (바벨)', [set(100, 5)]))], '2026-12-14', {});
+  eq([v.total, v.parts['가슴'], v.parts['등'], v.parts['하체'], v.days], [2000, 1200, 800, 0, 1]);
+  eq([v.sets['가슴'], v.ind['팔'], v.ind['어깨']], [2, 2, 1]);
+});
+test('목표 볼륨: 직접 정한 값이 먼저, 추천은 한 번에 20%까지, 쉬는 부위는 합계에서 뺀다', () => {
+  const ws = ['2026-11-23', '2026-11-30', '2026-12-07', '2026-12-14'].map((d) => lift(d, mkEx('스쿼트 (바벨)', [set(100, 5), set(100, 5)]), mkEx('벤치 프레스 (바벨)', Array.from({ length: 12 }, () => set(50, 10)))));
+  const o = { parts: ['하체', '가슴', '등'], sets: 10 }, g = core.volGoals(ws, '2026-12-21', o);
+  eq([g['하체'].full, g['하체'].rec, g['하체'].avg], [5000, 1200, 1000]); // 10세트 분량은 5,000 이지만 이번에는 1.2배까지
+  assert.equal(g['가슴'].rec, 6300); // 이미 12세트를 하고 있으면 5% 위
+  eq([g['등'].kg, g['팔'].kg], [null, null]); assert.equal(g.total, 7500);
+  const h = core.volGoals(ws, '2026-12-21', { ...o, vg: { 하체: 3000 }, injuries: [{ part: '가슴', from: '2026-12-20', to: '2027-01-10' }] });
+  eq([h['하체'].kg, h['하체'].own, h['가슴'].hurt, h.total], [3000, true, true, 3000]);
+  eq([core.volVerdict(100, 100, 8, 10), core.volVerdict(120, 100, 3, 10), core.volVerdict(80, 100, 10, 10), core.volVerdict(50, 100, 5, 10), core.volVerdict(0, 100, 0, 10), core.volVerdict(50, null, 2, 6)], ['done', 'fewsets', 'light', 'go', 'none', 'free']);
+});
+test('유산소: 숨찬 1분은 2분, 시간이 없으면 거리로 어림하고, 고친 값이 먼저다', () => {
+  const ws = [{ date: '2026-12-15', exercises: [], futsal: true, cardio: { min: 60, km: 5 } }, { date: '2026-12-16', exercises: [], futsal: false, cardio: { min: 30, km: 2.5 } }, { date: '2026-12-17', exercises: [], futsal: true, cardio: { km: 5 } }];
+  const c = core.cardioWeek(ws, '2026-12-14', { weights: [{ date: '2026-12-01', kg: 60 }] });
+  eq(c.items.map((x) => [x.lv, x.min, x.guess, x.eq]), [['h', 60, false, 120], ['m', 30, false, 30], ['h', 70, true, 140]]);
+  eq([c.eq, c.kcal, c.days, c.guess], [290, c.mm, 3, 1]);
+  const f = core.cardioWeek(ws, '2026-12-14', { fix: { '2026-12-15|풋살': { f: 'm' }, '2026-12-17|풋살': { min: 90 } } });
+  eq(f.items.map((x) => [x.lv, x.min, x.eq]), [['m', 60, 60], ['m', 30, 30], ['h', 90, 180]]);
+});
+test('유산소: 달리기만 지난 30일 가장 긴 거리와 견준다', () => {
+  const run = (date, km, min) => ({ date, exercises: [], futsal: false, cardio: { km, min } });
+  eq(core.runJump([run('2026-12-01', 5, 30), run('2026-12-15', 8, 48)], '2026-12-14'), { date: '2026-12-15', km: 8, prev: 5, times: 1.6, hard: false });
+  assert.equal(core.runJump([run('2026-12-01', 5, 30), run('2026-12-15', 5.4, 33)], '2026-12-14'), null);
+  assert.equal(core.runJump([run('2026-12-01', 2, 24), run('2026-12-15', 6, 72)], '2026-12-14'), null); // 걷기는 보지 않는다
+});
+test('복근: 근육을 지킨다고 보고 단계마다 줄일 무게와 기간을 낸다', () => {
+  const p = core.absPlan({ kg: 72, fat: 16, sex: 'm', h: 173, goal: 12 });
+  eq([p.lean, p.at, p.next.pct, p.goal.pct, p.goal.to, p.goal.lose, p.ffmi], [60.5, 0, 15, 12, 68.7, 3.3, 20.2]);
+  assert.ok(p.goal.wkFast < p.goal.wk && p.goal.wk < p.goal.wkSlow); eq([p.protLo, p.protBase], [139, 115]);
+  assert.equal(core.absPlan({ kg: 55, fat: 17, sex: 'f' }).next, null); assert.equal(core.absPlan({ kg: 70, fat: 0, sex: 'm' }), null);
+  const t = core.bodyTrend([{ date: '2026-11-20', kg: 72, fat: 18, muscle: 33 }, { date: '2026-12-18', kg: 71, fat: 17, muscle: 33.2 }]);
+  eq([t.days, t.kg, t.fatKg, t.mus, t.rate], [28, -1, -0.9, 0.2, -0.35]);
+  assert.equal(core.bodyTrend([{ date: '2026-12-18', kg: 71, fat: 17 }]), null);
+});
+test('근거: 기준마다 등급과 https 출처가 있다', () => {
+  eq(Object.keys(evid), ['vol', 'cardio', 'abs', 'app', 'tube']);
+  for (const [k, e] of Object.entries(evid)) for (const [g, t, b, l] of e.items) {
+    assert.ok(['vol', 'cardio', 'abs'].includes(k) ? [1, 2, 3].includes(g) : g === 0, t); assert.ok(t && b.length > 10 && l.length, t);
+    for (const [n, u] of l) assert.ok(n && /^https:\/\/[^\s]+$/.test(u), t + ' ' + u);
+  }
+});
+test('볼륨 화면: index 와 백업에 들어 있고, 서버로 보내는 코드가 없다', () => {
+  const idx = fs.readFileSync(path.join(root, 'www', 'index.html'), 'utf8'), at = (n) => idx.indexOf('js/' + n + '.js'), v = fs.readFileSync(path.join(root, 'www', 'js', 'vol.js'), 'utf8');
+  assert.ok(at('evid') > 0 && at('app') < at('vol') && at('vol') < at('my'));
+  assert.ok(/BACKUP_KEYS = \[[^\]]*'cdFix'/.test(fs.readFileSync(path.join(root, 'www', 'js', 'my.js'), 'utf8')));
+  assert.ok(!/fetch\(|WM\.api|api\./.test(v)); assert.ok(/부위별 목표 볼륨/.test(fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8')));
 });
 
 // ============ 실행 ============
