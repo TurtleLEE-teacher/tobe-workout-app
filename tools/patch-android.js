@@ -31,7 +31,7 @@ if (lines.length) m = m.replace('</manifest>', lines.join('\n') + '\n</manifest>
 const SCHEME = 'kr.turtlelee.tobeworkout';
 if (!m.includes('android:scheme="' + SCHEME + '"')) {
   if (!m.includes('</activity>')) { console.error('manifest 에서 activity 를 못 찾았다'); process.exit(1); }
-  m = m.replace('</activity>', ['    <intent-filter>', '        <action android:name="android.intent.action.VIEW" />', '        <category android:name="android.intent.category.DEFAULT" />', '        <category android:name="android.intent.category.BROWSABLE" />', '        <data android:scheme="' + SCHEME + '" android:host="notion" />', '    </intent-filter>', '</activity>'].map((l, i) => (i ? '        ' : '    ') + l).join('\n'));
+  m = m.replace('</activity>', ['    <intent-filter>', '        <action android:name="android.intent.action.VIEW" />', '        <category android:name="android.intent.category.DEFAULT" />', '        <category android:name="android.intent.category.BROWSABLE" />', '        <data android:scheme="' + SCHEME + '" android:host="notion" />', '        <data android:scheme="' + SCHEME + '" android:host="body" />', '    </intent-filter>', '</activity>'].map((l, i) => (i ? '        ' : '    ') + l).join('\n'));
 }
 // 안드로이드 11부터 이 줄이 없으면 카메라 앱이 안 보여 「사진 찍기」가 앨범만 연다
 if (!m.includes('android.media.action.IMAGE_CAPTURE')) m = m.replace('</manifest>', ['    <queries>', '        <intent>', '            <action android:name="android.media.action.IMAGE_CAPTURE" />', '        </intent>', '    </queries>', '</manifest>'].join('\n'));
