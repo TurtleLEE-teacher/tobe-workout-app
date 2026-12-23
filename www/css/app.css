@@ -686,3 +686,29 @@ details.gd li + li { margin-top: 4px; }
 .ev .between { align-items: flex-start; }
 .evl { display: flex; flex-wrap: wrap; gap: 8px; }
 .evl a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--pri-l); color: var(--pri-d); font-size: 13px; font-weight: 700; text-decoration: none; }
+
+/* ---------- 0.14.0 (2026-12-23): 캘린더 하루 기록을 종목마다 세트 표로, 종목 하나 고치기 시트(cal.js) ---------- */
+.dx { padding: 16px 0; border-top: 1px solid var(--line2); }
+.dx:first-child { border-top: 0; padding-top: 4px; }
+.dx-h { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; color: var(--ink); text-align: left; }
+.dx-h .nm { display: block; font-size: 16px; font-weight: 700; }
+.dx-go { flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--pri-l); color: var(--pri-d); font-size: 13px; font-weight: 700; }
+.dxt { margin-top: 8px; border-radius: var(--r2); background: var(--line2); overflow: hidden; }
+.dxr { display: grid; grid-template-columns: 32px minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr); align-items: center; width: 100%; min-height: 40px; padding: 0 16px 0 12px; color: var(--ink); font-size: 15px; font-weight: 600; text-align: right; }
+.dxt.k-t .dxr { grid-template-columns: 32px minmax(0, 1fr); }
+.dxr > span + span { display: flex; align-items: center; justify-content: flex-end; white-space: nowrap; }
+.dxr + .dxr { border-top: 1px solid var(--card); }
+.dxr.h { min-height: 32px; color: var(--ink3); font-size: 12px; }
+.dxr > span:first-child { color: var(--ink3); font-size: 13px; text-align: center; }
+.dxr.h > span:first-child { font-size: 12px; }
+.dxr > span:last-child { color: var(--ink2); font-weight: 500; }
+.dxr small { margin-left: 1px; color: var(--ink3); font-size: 12px; font-weight: 500; }
+.dxr em { flex: none; margin-right: 8px; padding: 0 4px; border-radius: 4px; background: var(--pri); color: var(--on-pri); font-size: 12px; font-style: normal; font-weight: 700; }
+button.dxr:active { background: var(--line); }
+.dxr.best { background: var(--pri-l); color: var(--pri-d); }
+.dxx { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink4); }
+.dxx .ico { width: 16px; height: 16px; }
+.sn.dn { display: inline-flex; align-items: center; justify-content: center; background: none; color: var(--ink3); }
+.dxs tr.act td.n .sn { box-shadow: 0 0 0 2px var(--pri); }
+/* 화면을 올려도 시계, 배터리 줄 뒤로 글이 비치지 않게 */
+body::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: var(--safe-t); z-index: 22; background: var(--bg); }
