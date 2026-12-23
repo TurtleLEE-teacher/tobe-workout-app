@@ -1412,7 +1412,7 @@
       let ds = 0, dv = 0;
       for (const ex of d.exercises || []) {
         if (isCardioExercise(ex.name, ex.sets)) continue;
-        for (const s of ex.sets || []) { const r = repsOf(s); if (!(r > 0) || (s && s.type === 'w')) continue; ds++; dv += kgOf(s) * r; }
+        for (const s of ex.sets || []) { const r = repsOf(s); if (!(r > 0) || (s && s.type === 'w')) continue; ds++; dv += setLoad(ex.name, s, bwAt(opt && opt.weights, d.date)) * r; }
       }
       vol += dv;
       if (ds) { liftDays++; if (!best || ds > best.sets || (ds === best.sets && dv > best.vol)) best = { date: d.date, sets: ds, vol: Math.round(dv) }; }
@@ -1864,8 +1864,191 @@
     return (workouts || []).filter((w) => w && w.futsal && w.date >= monday && w.date <= sunday).length;
   }
 
+  // ---------- 16. 총볼륨, 유산소, 복근 (0.13.0, 2026-12-23 디렉터 「총볼륨이 중요하다. 부위별 목표 볼륨, 유산소 지표, 복근 제안」) ----------
+  // 근거와 출처는 js/evid.js 에 있다. 여기 숫자를 바꾸면 그쪽 글도 같이 고친다
+  // 총볼륨 = 무게 × 횟수의 합. 워밍업으로 표시한 세트는 뺀다. 화면에만 쓰고 노션에 보내는 글(volumePreserve)은 바꾸지 않는다
+  // 맨몸 종목은 몸무게를 든 만큼 센다. 풀 업과 딥스는 몸무게 전부, 푸쉬 업은 일부(어림값). 그 밖의 맨몸 종목은 횟수만 있고 볼륨은 0 이다
+  function bwShare(name) {
+    const n = String(name || '');
+    if (/밴드|벤치 ?딥/.test(n)) return 0;
+    if (/풀 ?업|친 ?업|턱걸이|딥스/.test(n)) return 1;
+    if (/푸[시쉬] ?업|팔굽혀/.test(n)) return /인클라인/.test(n) ? 0.5 : /디클라인/.test(n) ? 0.75 : 0.65;
+    return 0;
+  }
+  const isAssist = (name) => /어시스트|assist/i.test(String(name || ''));
+  // 그날 몸무게: 그날이나 그 전 마지막 기록. 없으면 그 뒤 첫 기록
+  function bwAt(weights, date) {
+    let best = 0;
+    for (const w of weights || []) { if (!(w && w.kg > 0)) continue; if (w.date <= date || !best) best = w.kg; if (w.date > date) break; }
+    return best;
+  }
+  // 세트 하나에서 든 무게
+  function setLoad(name, s, bw) {
+    const kg = kgOf(s), share = bwShare(name);
+    if (!share) return kg;
+    if (isAssist(name)) return bw > 0 ? Math.max(0, bw - kg) : 0; // 어시스트 무게는 도와준 무게다
+    return bw > 0 ? bw * share + kg : kg;
+  }
+  function exLoadVol(name, sets, bw) {
+    let v = 0;
+    for (const s of sets || []) { const r = repsOf(s); if (r > 0 && !(s && s.type === 'w')) v += setLoad(name, s, bw) * r; }
+    return v;
+  }
+  function dayVol(w, weights) {
+    let v = 0; const bw = bwAt(weights, w && w.date);
+    for (const [n, sets] of mergeByName(w && w.exercises)) if (!isCardioExercise(n, sets)) v += exLoadVol(n, sets, bw);
+    return Math.round(v);
+  }
+  // 간접 세트: 가슴, 등, 어깨를 밀고 당길 때 같이 쓰는 부위. 1세트를 0.5세트로 센다(어림)
+  function indirectOf(name, part) {
+    if (part === '가슴') return /플라이|펙덱|버터플라이|풀 ?오버/.test(name) ? [] : ['팔', '어깨'];
+    if (part === '등') return /스트레이트 ?암|풀 ?오버|익스텐션|슈러그|데드/.test(name) ? [] : ['팔'];
+    if (part === '어깨') return /프레스/.test(name) ? ['팔'] : [];
+    return [];
+  }
+  const zero6 = () => SIX.reduce((a, p) => { a[p] = 0; return a; }, {});
+  // 한 주(또는 월요일부터 opt.to 까지) 총볼륨. parts 볼륨, sets 본세트, ind 간접 세트, reps 횟수, ex 종목별 볼륨
+  function weekVol(workouts, monday, opt) {
+    opt = opt || {};
+    const end = opt.to || addDays(monday, 6), o = { monday, total: 0, parts: zero6(), sets: zero6(), ind: zero6(), reps: zero6(), other: 0, days: 0, ex: {}, bw: false, nobw: false };
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < monday || w.date > end) continue;
+      const bw = bwAt(opt.weights, w.date);
+      let any = false;
+      for (const [name, sets] of mergeByName(w.exercises)) {
+        if (isCardioExercise(name, sets)) continue;
+        const raw = partOf(name, opt.userDict), p = raw === '후면어깨' ? '어깨' : raw, v = exLoadVol(name, sets, bw), k = workSets(sets);
+        any = true; o.total += v;
+        if (bwShare(name)) { if (bw > 0) o.bw = true; else o.nobw = true; }
+        const e = o.ex[name] || (o.ex[name] = { name, part: p, vol: 0, sets: 0 }); e.vol += v; e.sets += k;
+        if (!SIX.includes(p)) { o.other += v; continue; }
+        o.parts[p] += v; o.sets[p] += k;
+        o.reps[p] += sets.reduce((a, s) => a + (s && s.type === 'w' ? 0 : repsOf(s)), 0);
+        for (const q of indirectOf(name, raw)) o.ind[q] += k * 0.5;
+      }
+      if (any) o.days++;
+    }
+    o.total = Math.round(o.total); o.other = Math.round(o.other);
+    for (const p of SIX) o.parts[p] = Math.round(o.parts[p]);
+    return o;
+  }
+  const niceKg = (v) => (v >= 1000 ? Math.round(v / 100) * 100 : Math.max(50, Math.round(v / 50) * 50));
+  // 부위별 목표 볼륨. 직접 정한 값(opt.vg)이 먼저고, 없으면 내 기록으로 추천한다
+  //  다 채운 양(full) = 목표 세트 × 내 1세트 평균 볼륨(지난 8주). 추천은 거기까지 가되, 그 부위를 한 주의 평균에서 한 번에 20%까지만 올린다
+  //  요즘(지난 4주 평균) 이미 그보다 많이 하면 요즘 평균의 5% 위
+  //  목표 세트: 목표 부위는 설정한 세트, 나머지 부위는 6세트(효율이 좋은 5~10세트 안)
+  const SIDE_SETS = 6;
+  function volGoals(workouts, monday, opt) {
+    opt = opt || {};
+    const rest = new Set(opt.rest || []), first = (workouts || [])[0] ? mondayOf(workouts[0].date) : monday, weeks = [];
+    for (let m = addDays(monday, -7), i = 0; m >= first && i < 26; m = addDays(m, -7), i++) if (!rest.has(m)) weeks.push(weekVol(workouts, m, { ...opt, to: null }));
+    const parts = opt.parts && opt.parts.length ? opt.parts : SCORE_GOAL.parts, vg = opt.vg || {}, out = {};
+    const end = addDays(monday, 6), hurt = new Set((opt.injuries || []).filter((x) => x && (!x.from || x.from <= end) && (!x.to || x.to >= monday)).map((x) => x.part)); // 쉬는 부위는 합계에서 뺀다
+    for (const p of SIX) {
+      const sum = (l, k) => l.reduce((a, w) => a + w[k][p], 0);
+      let base = weeks.slice(0, 8); if (!sum(base, 'sets')) base = weeks;
+      const sets = sum(base, 'sets'), per = sets ? sum(base, 'parts') / sets : 0, l4 = weeks.slice(0, 4), avg = l4.length ? sum(l4, 'parts') / l4.length : 0;
+      const need = parts.includes(p) ? +opt.sets || SCORE_GOAL.sets : SIDE_SETS;
+      const on = base.filter((w) => w.sets[p] > 0), act = on.length ? sum(on, 'parts') / on.length : 0;
+      const plain = per * need, rec = per > 0 ? niceKg(avg >= plain ? avg * 1.05 : Math.min(plain, act * 1.2)) : null;
+      const own = +vg[p] > 0 ? +vg[p] : null;
+      out[p] = { kg: own || rec, rec, full: per > 0 ? niceKg(plain) : null, own: !!own, act: Math.round(act), avg: Math.round(avg), avgSets: l4.length ? round1(sum(l4, 'sets') / l4.length) : 0, per: Math.round(per), need, hurt: hurt.has(p) };
+    }
+    out.total = SIX.reduce((a, p) => a + (out[p].hurt ? 0 : out[p].kg || 0), 0);
+    return out;
+  }
+  // 부위 한 줄 판정: 볼륨과 세트를 같이 본다. 가벼운 무게로 횟수만 늘리면 볼륨은 커져도 세트가 모자란다
+  function volVerdict(v, goal, sets, need) {
+    if (!goal) return sets ? 'free' : 'none';
+    if (v >= goal) return sets >= need * 0.7 ? 'done' : 'fewsets';
+    if (sets >= need) return 'light';
+    return v || sets ? 'go' : 'none';
+  }
+
+  // 유산소: 2024 성인 신체활동 표(Compendium)의 MET. 속도를 알면 속도 표를 쓴다. 심박 없이 어림한 값이다
+  const MET_SPEED = [[3.2, 2.3], [4, 2.8], [4.5, 3], [5.6, 3.8], [6.4, 4.8], [6.9, 5.5], [8, 7.8], [8.9, 8.5], [9.7, 9], [10.8, 9.3], [11.3, 10.5], [12.1, 11], [12.9, 11.8], [13.8, 12], [14.5, 12.5], [15, 13], [99, 14.8]];
+  const MET_NAME = [[/풋살|축구/, 7.8], [/스피닝|자전거|사이클|싸이클|cycl|bike/i, 6.8], [/천국의 계단|스텝 ?밀|스테어/, 9.3], [/계단|stair/i, 6.8], [/줄넘기|jump rope/i, 11], [/로잉|rowing/i, 5], [/일립티컬|elliptical/i, 5], [/수영|swim/i, 5.8]];
+  const ON_FOOT = /러닝|런닝|달리기|트레드밀|treadmill|\brun|걷기|워킹|walk|^유산소$/i;
+  function metOf(name, min, km) {
+    const n = String(name || '');
+    if (ON_FOOT.test(n)) {
+      if (min > 0 && km > 0) { const v = km / (min / 60); return MET_SPEED.find((x) => v < x[0] || x[0] === 99)[1]; }
+      return /러닝|런닝|달리기|\brun/i.test(n) ? 9.3 : /걷기|워킹|walk/i.test(n) ? 3.8 : 5;
+    }
+    for (const [re, m] of MET_NAME) if (re.test(n)) return m;
+    return 5;
+  }
+  const FEEL = { e: [1.5, 2.8], m: [3, 5.9], h: [6, 20] };
+  // 풋살에 시간이 없을 때 쓸 1km 당 분: 시간과 거리가 다 있는 내 풋살 기록의 가운데 값(3번 넘게 있을 때). 없으면 14분
+  function futsalPace(workouts) {
+    const l = [];
+    for (const w of workouts || []) for (const c of cardioItems(w)) if (c.name === '풋살' && c.min >= 20 && c.km > 0) l.push(c.min / c.km);
+    if (l.length < 3) return 14;
+    l.sort((a, b) => a - b); return round1(l[Math.floor(l.length / 2)]);
+  }
+  // 유산소 한 번: 분, 거리, MET, 숨찬 정도(e 가벼움, m 중간, h 숨참), 환산 분(중간 1배, 숨참 2배), MET-분. fix 는 내가 고친 숨찬 정도와 시간
+  function cardioOne(date, c, opt) {
+    const id = date + '|' + c.name, fx = (opt.fix || {})[id] || {};
+    let min = +fx.min > 0 ? +fx.min : c.min, guess = false;
+    if (!(min > 0) && c.km > 0) { min = Math.round(c.km * (c.name === '풋살' ? opt.pace || 14 : 11)); guess = true; }
+    let met = metOf(c.name, guess ? 0 : min, c.km);
+    const auto = met >= 6 ? 'h' : met >= 3 ? 'm' : 'e', lv = FEEL[fx.f] ? fx.f : auto;
+    if (lv !== auto) met = Math.min(FEEL[lv][1], Math.max(FEEL[lv][0], met));
+    min = Math.round(min || 0);
+    return { id, date, name: c.name, km: c.km, min, guess, noMin: !(c.min > 0), met: round1(met), lv, set: !!FEEL[fx.f], eq: lv === 'h' ? min * 2 : lv === 'm' ? min : 0, mm: Math.round(met * min) };
+  }
+  function cardioWeek(workouts, monday, opt) {
+    opt = opt || {};
+    const end = opt.to || addDays(monday, 6), items = [], days = new Set(), lift = new Set();
+    for (const w of workouts || []) {
+      if (!w || !w.date || w.date < monday || w.date > end) continue;
+      if (hasLift(w)) lift.add(w.date);
+      for (const c of cardioItems(w)) { items.push(cardioOne(w.date, c, opt)); days.add(w.date); }
+    }
+    const sum = (k, f) => items.reduce((a, x) => a + (!f || f(x) ? x[k] : 0), 0), bw = bwAt(opt.weights, end);
+    return { monday, items, days: days.size, lift: lift.size, min: sum('min'), km: round1(sum('km')), eq: sum('eq'), e: sum('min', (x) => x.lv === 'e'), m: sum('min', (x) => x.lv === 'm'), h: sum('min', (x) => x.lv === 'h'), mm: sum('mm'), kcal: bw ? Math.round((sum('mm') * bw) / 60) : 0, guess: items.filter((x) => x.guess).length };
+  }
+  const CARDIO_GOAL = { lo: 150, hi: 300, mm: 500, mmHi: 1000, lift: 2 };
+  // 달리기 한 번 거리가 지난 30일 가장 긴 거리보다 10% 넘게 길면 알린다(다른 종목은 근거가 없어 보지 않는다)
+  function runJump(workouts, monday) {
+    const run = (w) => Math.max(0, ...cardioItems(w).filter((c) => c.km > 0 && c.min > 0 && ON_FOOT.test(c.name) && c.km / (c.min / 60) >= 6.9).map((c) => c.km));
+    let out = null;
+    for (const w of workouts || []) {
+      if (!w || w.date < monday || w.date > addDays(monday, 6)) continue;
+      const km = run(w); if (!km) continue;
+      const prev = Math.max(0, ...workouts.filter((x) => x.date < w.date && x.date >= addDays(w.date, -30)).map(run));
+      if (prev && km > prev * 1.1) out = { date: w.date, km, prev, times: round1(km / prev), hard: km > prev * 2 };
+    }
+    return out;
+  }
+
+  // 복근 로드맵: 체지방 단계는 업계에서 흔히 쓰는 말이고 직접 잰 연구는 없다. 그래서 한 숫자로 단정하지 않고 단계로만 보인다
+  const ABS_STEPS = { m: [20, 15, 12, 10], f: [28, 24, 21, 18] };
+  const ABS_WORK = { sets: 6, lo: 4, hi: 10, repLo: 60, repHi: 150 };
+  function absPlan(o) {
+    const { kg, fat } = o, steps = ABS_STEPS[o.sex === 'f' ? 'f' : 'm'];
+    if (!(kg > 0) || !(fat > 0)) return null;
+    const lean = kg * (1 - fat / 100), weeks = (to, r) => (to >= kg ? 0 : Math.ceil(Math.log(to / kg) / Math.log(1 - r)));
+    const list = steps.map((pct, i) => { const to = lean / (1 - pct / 100), on = fat <= pct; return { i, pct, on, to: round1(to), lose: on ? 0 : round1(kg - to), wk: on ? 0 : weeks(to, 0.007), wkFast: on ? 0 : weeks(to, 0.01), wkSlow: on ? 0 : weeks(to, 0.005) }; });
+    const at = list.filter((x) => x.on).length - 1, next = list.find((x) => !x.on) || null; // at -1: 첫 단계 전
+    const goal = list.find((x) => x.pct === o.goal) || list[2];
+    return { kg, fat, lean: round1(lean), fatKg: round1(kg - lean), list, at, next, goal, ffmi: o.h > 0 ? round1(lean / (o.h / 100) ** 2) : null, protLo: Math.round(lean * 2.3), protHi: Math.round(lean * 3.1), protBase: Math.round(kg * 1.6) };
+  }
+  // 몸 변화: 마지막 2주 평균과 그 4주쯤 전 평균. 하루 값은 물과 식사로 흔들려서 평균끼리 견준다
+  function bodyTrend(weights) {
+    const l = (weights || []).filter((w) => w && w.kg > 0 && w.fat > 0), z = l[l.length - 1];
+    if (!z) return null;
+    const pick = (a, b) => l.filter((w) => w.date >= addDays(z.date, a) && w.date <= addDays(z.date, b)), A = pick(-14, 0), B = pick(-42, -21);
+    if (!A.length || !B.length) return null;
+    const avg = (x, f) => { const v = x.map(f).filter((n) => n > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const mid = (x) => x.reduce((a, w) => a + daysBetween(z.date, w.date), 0) / x.length, wks = (mid(A) - mid(B)) / 7;
+    const d = (f) => { const a = avg(A, f), b = avg(B, f); return a === null || b === null ? null : round1(a - b); };
+    const kg = d((w) => w.kg), fatKg = d((w) => (w.kg * w.fat) / 100), mus = d((w) => w.muscle);
+    return { days: Math.round(wks * 7), kg, fatKg, mus, rate: round2(((avg(A, (w) => w.kg) - avg(B, (w) => w.kg)) / wks / avg(B, (w) => w.kg)) * 100), n: A.length + B.length };
+  }
+
   return {
-    VERSION: '0.12.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.13.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, peekAi, photoCuts, photoDay, STILL_BIKE,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
@@ -1877,5 +2060,6 @@
     daysBetween, dowNum, noteView, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
     WEEK, p6, dayTitle, planDays, planWeek, planMoves, planBest, planTarget, planPropose, planFromGoals,
     LEVEL_RULE, SETS_TIER, isHurtNote, stepKg, levelCheck, levelDays,
+    bwShare, bwAt, setLoad, exLoadVol, dayVol, weekVol, volGoals, volVerdict, niceKg, SIDE_SETS, metOf, futsalPace, cardioWeek, CARDIO_GOAL, runJump, ABS_STEPS, ABS_WORK, absPlan, bodyTrend,
   };
 });

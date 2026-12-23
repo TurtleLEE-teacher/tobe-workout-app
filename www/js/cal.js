@@ -13,20 +13,23 @@
     return y + '-' + pad(m);
   }
   function monthStats(ym) {
-    let days = 0, lift = 0, sets = 0;
+    let days = 0, lift = 0, sets = 0, vol = 0;
     for (const w of S.workouts) {
       if (w.date.slice(0, 7) !== ym || !core.isActiveDay(w)) continue;
       days++;
       if (ui.isLiftDay(w)) lift++;
+      vol += core.dayVol(w, S.weights);
       for (const e of w.exercises || []) if (!core.isCardioExercise(e.name, e.sets)) sets += (e.sets || []).filter((s) => s.reps > 0).length;
     }
-    return { days, lift, sets };
+    return { days, lift, sets, vol };
   }
   function dayCardHtml(d) {
     const today = core.todayKST();
     const w = S.workouts.find((x) => x.date === d);
     let h = '<div class="card"><div class="between"><h2 style="margin:0">' + esc(ui.mdLabel(d)) + ' (' + esc(ui.dowOf(d)) + ')</h2>' + (w && S.configured ? '<span class="tag">' + (w.source === 'notion' ? '노션 기록' : '폰 기록') + '</span>' : '') + '</div>';
     if (w && core.isActiveDay(w)) {
+      const v = core.dayVol(w, S.weights);
+      if (v) h += '<div class="small muted num" style="margin-top:4px">총볼륨 <b class="ink">' + core.fmtInt(v) + 'kg</b></div>';
       h += '<div style="margin-top:8px">';
       for (const e of w.exercises || []) h += '<div class="ex"><div class="nm">' + esc(e.name) + '</div><div class="small muted num">' + esc(ui.setsLine(e.sets, e.name)) + '</div></div>';
       const c = w.cardio || {};
@@ -70,7 +73,7 @@
     }
     const st = monthStats(ym);
     h += '</div><div class="legend" style="margin-top:12px"><span><i class="dot lift"></i>근력</span><span><i class="dot cardio"></i>유산소, 풋살</span><span class="muted">점수를 누르면 계산을 볼 수 있어요</span></div>';
-    h += '<div class="small" style="margin-top:12px">이 달 운동 <b class="num">' + st.days + '일</b>' + (st.lift !== st.days ? ' (근력 ' + st.lift + '일)' : '') + ', 근력 <b class="num">' + st.sets + '세트</b></div></div>';
+    h += '<div class="small" style="margin-top:12px">이 달 운동 <b class="num">' + st.days + '일</b>' + (st.lift !== st.days ? ' (근력 ' + st.lift + '일)' : '') + ', 근력 <b class="num">' + st.sets + '세트</b>' + (st.vol ? ', 볼륨 <b class="num">' + core.fmtInt(st.vol) + 'kg</b>' : '') + '</div></div>';
     h += dayCardHtml(S.cal.sel);
     return h;
   }

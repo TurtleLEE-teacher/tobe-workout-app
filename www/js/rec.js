@@ -288,6 +288,11 @@
     for (const e of S.rec.exs) for (const s of e.sets) if (s.done) { sets++; vol += (kgIn(e, s.kg) || 0) * (toNum(s.reps) || 0); }
     return { sets, vol };
   }
+  // 지금 하는 부위가 이번 주 목표 볼륨까지 얼마나 왔나(0.13.0). 체크한 세트만 더한다
+  function weekVolHtml() {
+    const R = S.rec, l = R.exs.filter((e) => e.m !== 'c').map((e) => ({ name: e.name, sets: e.sets.filter((s) => s.done).map((s) => toSave(e, s)).filter(Boolean) }));
+    return WM.mods.vol.recHtml(R.date, l.filter((e) => e.sets.length), l.map((e) => e.name), R.mode === 'edit');
+  }
   function saveBarHtml() {
     const R = S.rec;
     return '<div class="savebar"><button class="btn" data-act="rfinish"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '저장하는 중' : R.mode === 'edit' ? '고친 기록 저장' : '끝내고 저장') + '</button>' +
@@ -300,6 +305,7 @@
     const st = statsOf();
     let h = '<div class="top"><h1>' + esc(title) + '</h1>' + (R.mode === 'edit' ? '' : '<input class="inp sm dateinp" type="date" data-rin="date" value="' + esc(R.date) + '" max="' + core.todayKST() + '" aria-label="날짜">') + '</div>';
     h += '<div class="recsum small muted num">' + R.exs.length + '종목, 완료 ' + st.sets + '세트' + (st.vol ? ', 볼륨 ' + core.fmtInt(Math.round(st.vol)) + 'kg' : '') + '</div>';
+    h += weekVolHtml();
     h += aiNoteHtml() + machineHtml() + overHtml() + R.exs.map(exCardHtml).join('');
     h += '<div class="card" style="background:none;box-shadow:none;padding:0 4px"><button class="btn sub" data-act="pickopen">종목 더하기</button>' + (S.ai && R.mode === 'new' ? '<div style="text-align:center"><button class="link" data-act="mode" data-v="paste">글이나 사진으로 더하기</button></div>' : '') + '</div>';
     h += extrasCardHtml();

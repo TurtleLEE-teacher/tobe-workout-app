@@ -89,6 +89,8 @@
     weights: [], notify: { on: false, days: [1, 3, 5], time: '19:00', weekly: true, idle: true }, theme: 'blue', rpOpen: {}, rpSeen: '', hide: {}, shareHide: false,
     // 0.6.0: 노션 동기화 버튼(마지막으로 맞춘 시각, 실패 이유, 아직 노션에 안 보낸 폰 기록 수)
     lastSync: 0, syncErr: '', phoneOnly: 0,
+    // 0.13.0: 유산소 숨찬 정도와 시간을 고친 것(vol.js). 노션에는 보내지 않는다
+    cdFix: {},
   };
   // 캐릭터 그림: img/char/{성별}{등급}{옷}.webp. 아직 없는 묶음은 남자 기본 티로 보인다
   const CHAR_READY = { mt: true, mw: true, ft: true, fw: true }; // 24장 모두 있음(2026-12-18)
@@ -124,6 +126,7 @@
     S.shareHide = await store.getSetting('shareHide', false);
     S.lastSync = await store.getSetting('lastSync', 0);
     S.aiMs = await store.getSetting('aiMs', {});
+    S.cdFix = await store.getSetting('cdFix', {});
     await loadLink();
     await moveNames();
     await linkGoals();
@@ -347,28 +350,6 @@
     await store.setSetting('restWeeks', S.rest);
     render();
   }
-  // 이번 주 부위 타일 6개(식단멱살 끼니 타일 자리). 목표는 이번 주 계획에서 꼭 할 그 부위 세트 수다(선택 운동은 뺀다. 합이 위 카드의 계획 세트와 같다). 누르면 그 부위 종목 고르기로 바로 간다
-  function partsCardHtml(w) {
-    const inj = w.injured || [], plan = WM.mods.plan.view().parts;
-    const tiles = core.SIX.map((p, i) => {
-      const o = plan[p] || { p: 0, opt: 0, owe: 0 }, hurt = inj.includes(p), goal = o.p, v = w.g[p] || 0, pct = goal ? Math.min(100, Math.round((v / goal) * 100)) : v ? 100 : 0;
-      const cls = hurt ? ' inj' : !goal ? ' nop' : v >= goal ? ' full' : o.owe ? ' low' : '';
-      const sub = hurt ? '쉬는 중' : !goal ? (o.opt ? '선택 ' + o.opt + '세트' : v ? '계획 없이 했어요' : '계획 없음') : v >= goal ? '다 채웠어요' : o.owe ? '밀린 것 ' + Math.min(o.owe, goal - v) + '세트' : (goal - v) + '세트 남음';
-      return '<button class="pt' + cls + '" data-act="homepart" data-v="' + p + '"><span class="pt-n">' + p + '</span><span class="pt-v num"><b data-m="count" data-m-key="home:pt:' + p + '" data-m-v="' + v + '" data-m-d="' + i * 60 + '">' + v + '</b>' + (goal ? ' / ' + goal : '') + '</span><span class="pt-bar"><i data-m="grow" data-m-key="home:ptb:' + p + '" data-m-d="' + i * 60 + '" style="width:' + pct + '%"></i></span><span class="pt-s">' + sub + '</span></button>';
-    }).join('');
-    let h = '<div class="sec-title"><span>이번 주 부위</span></div>';
-    h += '<div class="ptiles" data-m-scope>' + tiles + cardioTile(w.monday) + '</div>';
-    h += '<p class="xs muted pnote">뒤 숫자는 이번 주에 꼭 할 세트예요. ' + (inj.length ? esc(inj.join(', ')) + core.josa(inj[inj.length - 1], '은', '는') + ' 부상 모드라 뺐어요. ' : '') + '타일을 누르면 그 부위 종목을 골라 바로 기록해요.</p>';
-    return h;
-  }
-  // 부위 타일 아래 넓은 타일: 이번 주에 한 유산소와 풋살(0.11.0). 누르면 마지막 날 기록으로 간다
-  function cardioTile(mon) {
-    const end = core.addDays(mon, 6), days = S.workouts.filter((x) => x.date >= mon && x.date <= end).map((x) => ({ d: x.date, it: core.cardioItems(x) })).filter((x) => x.it.length);
-    if (!days.length) return '<button class="pt ct nop" data-act="tab" data-v="rec"><span class="pt-n">유산소, 풋살</span><span class="pt-s">이번 주 기록이 없어요</span></button>';
-    const all = days.flatMap((x) => x.it), min = all.reduce((a, x) => a + x.min, 0), km = core.round2(all.reduce((a, x) => a + x.km, 0)), last = days[days.length - 1];
-    const v = [min ? Math.round(min) + '분' : '', km ? km + 'km' : ''].filter(Boolean).join(', ');
-    return '<button class="pt ct full" data-act="gocal" data-date="' + esc(last.d) + '"><span class="pt-n">유산소, 풋살</span><span class="pt-v num"><b>' + days.length + '번</b>' + (v ? ' ' + v : '') + '</span><span class="pt-s">' + esc(days.slice(-3).map((x) => dowOf(x.d) + ' ' + x.it.map((y) => y.name.replace(/\s*\([^)]*\)/g, '')).join(', ')).join(', ')) + '</span></button>';
-  }
   // 루틴, 자주 하는 종목 칩(식단멱살 「자주 먹는 음식」 자리). 누르면 기록 화면에 바로 들어간다
   function quickHtml(today) {
     const rts = S.routines.slice(0, 6);
@@ -398,7 +379,7 @@
       const r = lastWeekReport();
       if (r.n) out.push(noticeLine('data-act="tab" data-v="report"', 'report', '지난주 성적표가 나왔어요', r.total + '점, 운동 ' + r.days + '일. 누르면 보기'));
     }
-    for (const x of (S.injuries || []).filter((y) => (!y.from || y.from <= today) && (!y.to || y.to >= today))) out.push(noticeLine('data-act="myopen" data-v="myinj"', 'aid', x.part + ' 부상 모드', (x.to ? mdLabel(x.to) + '까지 ' : '') + '점수 목표에서 빼고 있어요'));
+    for (const x of (S.injuries || []).filter((y) => (!y.from || y.from <= today) && (!y.to || y.to >= today))) out.push(noticeLine('data-act="myopen" data-v="myinj"', 'aid', x.part + ' 부상 모드', (x.to ? mdLabel(x.to) + '까지 ' : '') + (x.part === '발' ? '달리기, 풋살, 계단은 쉬어요' : '점수 목표에서 빼고 있어요')));
     // 처리방침 14항: 시행 7일 전 앱 안 공지(v1.7 「노션으로 연결」, 2026-12-29 시행)
     if (S.linkMode !== 'key' && today < '2026-12-30' && !hidden('pv17')) out.push(noticeLine('data-act="nlinkpv"', 'notion', '12월 29일에 처리방침이 바뀌어요', '내 노션으로 연결하는 기능이 열려요. 누르면 보기', 'pv17'));
     // 노션을 안 쓰는 사람: 기록이 폰에만 있다는 알림(백업 14일 넘으면)
@@ -409,7 +390,7 @@
   // 체중 줄(식단멱살 홈 맨 아래 체중 카드 자리)
   function weightRowHtml() {
     const w = S.weights.length ? S.weights[S.weights.length - 1] : null;
-    return '<div class="list"><button class="li" data-act="bodyopen">' + lic('scale', 'purple') + '<span class="grow">체중<span class="sub">' + (w ? esc(mdLabel(w.date)) + ' 기록' + (w.muscle ? ', 골격근 ' + core.fmtKg(w.muscle) + 'kg' : '') : '기록하면 리포트에 추이가 보여요') + '</span></span><span class="lv">' + (w ? '<b class="num wv">' + core.fmtKg(w.kg) + 'kg</b>' : '') + ICON.right + '</span></button></div>';
+    return '<div class="list"><button class="li" data-act="bodyopen">' + lic('scale', 'purple') + '<span class="grow">체중<span class="sub">' + (w ? esc(mdLabel(w.date)) + ' 기록' + (w.muscle ? ', 골격근 ' + core.fmtKg(w.muscle) + 'kg' : '') : '기록하면 리포트에 추이가 보여요') + '</span></span><span class="lv">' + (w ? '<b class="num wv">' + core.fmtKg(w.kg) + 'kg</b>' : '') + ICON.right + '</span></button>' + WM.mods.vol.absRow() + '</div>';
   }
   function recentHtml() {
     const list = S.workouts.filter((w) => dayKind(w)).slice(-4).reverse(); // 유산소, 풋살만 한 날도 넣는다(0.11.0)
@@ -418,10 +399,10 @@
     for (const [ri, w] of list.entries()) {
       const exs = w.exercises.filter((e) => !core.isCardioExercise(e.name, e.sets));
       const sets = exs.reduce((a, e) => a + e.sets.filter((s) => s.reps > 0).length, 0);
-      const vol = exs.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.kg || 0) * (s.reps || 0), 0), 0);
+      const vol = core.dayVol(w, S.weights);
       // 종목마다 세트(kg×횟수) 한 줄. 4종목까지 보이고 나머지는 「외 N종목」
       const cds = core.cardioItems(w).map((c) => '<div class="rw-x"><b>' + esc(c.name) + '</b> <span class="muted num">' + esc(c.text) + '</span></div>').join('');
-      const head = [mdLabel(w.date), sets ? sets + '세트' : '', vol ? '볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '', !sets && !vol ? (w.futsal ? '풋살' : '유산소') : ''].filter(Boolean).join(', ');
+      const head = [mdLabel(w.date), sets ? sets + '세트' : '', vol ? '볼륨 ' + core.fmtInt(vol) + 'kg' : '', !sets && !vol ? (w.futsal ? '풋살' : '유산소') : ''].filter(Boolean).join(', ');
       const lines = exs.slice(0, 4).map((e) => '<div class="rw-x"><b>' + esc(e.name) + '</b> <span class="muted num">' + esc(setsLine(e.sets, e.name)) + '</span></div>').join('') + (exs.length > 4 ? '<div class="rw-x muted">외 ' + (exs.length - 4) + '종목</div>' : '');
       h += '<button class="rw top" data-act="gocal" data-date="' + esc(w.date) + '" data-m="rise" data-m-key="home:rw:' + esc(w.date) + '" data-m-d="' + ri * 60 + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="small muted num">' + head + '</div>' + lines + cds + '</div></button>';
     }
@@ -446,8 +427,8 @@
     h += WM.mods.plan.levelHtml(true); // 계획을 잘 지킨 주가 쌓였을 때만
     if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이에요.' : '아직 기록이 없어요. 아래 요일 계획대로 해 보고, 가운데 + 버튼으로 기록해 보세요. 기록하면 계획과 저절로 맞춰지고, 캐릭터도 자라요.') + '</p>' + (S.syncing ? '' : '<button class="btn sub sm" style="margin-top:12px" data-act="tab" data-v="my">캐릭터와 목표 고르기</button><label class="btn gray sm" role="button" style="margin-top:8px">다른 앱 기록 파일 가져오기 (CSV)<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden></label><p class="xs muted" style="margin:8px 0 0">Hevy, Strong 같은 앱을 쓰던 분은 내보낸 CSV 파일로 지난 기록을 한 번에 옮길 수 있어요.</p>') + '</div>';
     h += heroHtml(w, today);
+    h += WM.mods.vol.homeHtml(w); // 총볼륨, 부위 타일, 유산소(0.13.0)
     h += WM.mods.plan.weekHtml();
-    h += partsCardHtml(w);
     h += quickHtml(today);
     h += recentHtml();
     h += weightRowHtml();
@@ -492,7 +473,9 @@
     const goals = S.prof.parts;
     const cell = (v, p) => '<td class="num ' + (goals.includes(p) ? (v < S.prof.sets * 0.3 ? 'low' : v >= S.prof.sets ? 'full' : '') : '') + '">' + v + '</td>';
     // 2026-12-22 0.5.0: 식단멱살 리포트와 같은 틀. 첫 화면은 「지난주 성적표」 카드 하나, 나머지는 접어 두고 필요할 때 연다(열림 상태는 기억)
-    let h = '<div class="top"><h1>리포트</h1></div>' + rpHeroHtml();
+    const top = '<div class="top"><h1>리포트</h1></div>' + WM.mods.vol.tabsHtml();
+    if (S.rpTab !== 'card') return top + WM.mods.vol.bodyHtml();
+    let h = top + rpHeroHtml();
     const wNow = weekOf(monday);
     h += fold('week', '이번 주 점수', wNow.rest ? '쉼' : wNow.total + '점', donutHtml());
     h += scoreChartHtml() + setsChartHtml(rows.slice().reverse()) + heatmapHtml() + e1rmChartHtml() + prListHtml();
@@ -1373,7 +1356,7 @@
     const act = el.dataset.act, ds = el.dataset;
     if ((act === 'myprivacy' || act === 'mynotiontpl') && WM.native && WM.native.isNative()) ev.preventDefault();
     try {
-      if (act === 'tab') goTab(ds.v);
+      if (act === 'tab') { if (ds.v === 'report') S.rpTab = 'card'; goTab(ds.v); }
       else if (act === 'mode') { S.mode = ds.v; S.paste.err = ''; render(); }
       else if (act === 'airead') await aiRead();
       else if (act === 'aiagain') await aiRead(S.paste.pics);

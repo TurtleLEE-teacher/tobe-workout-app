@@ -9,7 +9,7 @@
   const S = ui.S, esc = ui.esc, ICON = ui.ICON;
   const doc = root.document;
   const PARTS6 = ['하체', '가슴', '등', '어깨', '팔', '복근'];
-  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries', 'weights', 'notify', 'theme', 'shareHide', 'plan', 'planWk', 'lv'];
+  const BACKUP_KEYS = ['profile', 'routines', 'myEx', 'restWeeks', 'goals', 'notionCsvSince', 'units', 'injuries', 'weights', 'notify', 'theme', 'shareHide', 'plan', 'planWk', 'lv', 'cdFix'];
   const FEEDBACK_MAIL = 'ahfifa88@gmail.com';
   const INJ_WEEKS = [[1, '1주'], [2, '2주'], [4, '4주'], [6, '6주'], [8, '8주']];
   const CSV_INPUT = '<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden>';
@@ -55,6 +55,7 @@
     const inj = activeInjuries();
     h += '<div class="list">' +
       li('myopen', 'mygoal', 'target', 'pri', '목표와 부위', (SETS_NAME[P.sets] || '') + ' ' + P.sets + '세트') +
+      li('myopen', 'volgoal', 'dumbbell', 'blue', '부위별 목표 볼륨', Object.keys(P.vg || {}).length ? '직접 정함' : '추천') +
       li('myopen', 'myinj', 'aid', 'pink', '부상 모드', inj.length ? inj.map((x) => x.part).join(', ') + ' 쉬는 중' : '꺼짐', '', inj.length > 0) +
       li('myopen', 'myrest', 'clock', 'orange', '휴식 타이머', REST_NAME(P.rest)) +
       li('myopen', 'myunit', 'scale', 'green', '무게 단위', P.lb === 'kg' ? '항상 kg' : '자동') +
@@ -85,6 +86,7 @@
     h += '<div class="field" style="margin-top:0"><span>목표 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (P.parts.includes(p) ? ' on' : '') + '" data-act="mypart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
     h += '<div class="field"><span>부위마다 주 목표 세트</span>' + seg('sets', [[6, '초보 6'], [10, '보통 10'], [14, '상급 14']]) + '</div>';
     h += '<div class="field" style="margin-bottom:0"><span>주 목표 운동 일수</span>' + seg('days', [[2, '2일'], [3, '3일'], [4, '4일'], [5, '5일']]) + '</div></div>';
+    h += '<div class="list"><button class="li" data-act="myopen" data-v="volgoal"><span class="grow">부위별 목표 볼륨<span class="sub">무게와 횟수를 곱한 kg 목표예요</span></span><span class="lv">' + ICON.right + '</span></button></div>';
     h += '<p class="xs muted pnote">리포트 점수의 목표예요. 부위 볼륨 60점을 목표 부위에 똑같이 나눠요. 주간 계획에서 「내 기록으로 다시 짜기」를 누르면 이 목표로 요일 계획을 새로 짜요.</p>';
     return '<div class="panel">' + h + '</div>';
   }
@@ -99,10 +101,10 @@
         (on ? '<button class="link" data-act="myinjend" data-i="' + x.i + '">끝내기</button>' : '') + '<button class="link" data-act="myinjdel" data-i="' + x.i + '">빼기</button></div>';
     }).join('') + '</div>';
     h += '<div class="card"><h2>부상 등록</h2>';
-    h += '<div class="field" style="margin-top:0"><span>다친 부위</span><div class="chipset">' + PARTS6.map((p) => '<button class="opt' + (D.part === p ? ' on' : '') + '" data-act="myinjpart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
+    h += '<div class="field" style="margin-top:0"><span>다친 부위</span><div class="chipset">' + [...PARTS6, '발'].map((p) => '<button class="opt' + (D.part === p ? ' on' : '') + '" data-act="myinjpart" data-v="' + p + '">' + p + '</button>').join('') + '</div></div>';
     h += '<div class="field"><span>쉬는 기간 (오늘부터)</span><div class="seg2">' + INJ_WEEKS.map(([v, l]) => '<button class="' + (D.weeks === v ? 'on' : '') + '" data-act="myinjwk" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
     h += '<button class="btn sub sm" data-act="myinjadd">부상 등록</button></div>';
-    h += '<p class="xs muted pnote">쉬는 부위는 주간 점수 목표에서 빠지고, 부위 볼륨 60점을 남은 목표 부위로 나눠요. 기록 화면에서 그 부위 종목에 표시가 떠요.</p>';
+    h += '<p class="xs muted pnote">쉬는 부위는 주간 점수 목표에서 빠지고, 부위 볼륨 60점을 남은 목표 부위로 나눠요. 기록 화면에서 그 부위 종목에 표시가 떠요. 발은 점수를 바꾸지 않고, 유산소 화면에서 쉴 운동을 알려 줘요.</p>';
     return '<div class="panel">' + h + '</div>';
   }
   function routinePage() {
@@ -287,6 +289,9 @@
     ['dumbbell', 'pri', '기록하기', ['아래 가운데 + 를 눌러 종목을 고르고, 세트마다 무게와 횟수를 넣고 체크해요.', '체크하면 휴식 타이머가 돌아요. 다 하면 「끝내고 저장」을 눌러요.', '홈 부위 타일이나 자주 하는 종목을 누르면 바로 기록 화면으로 가요.']],
     ['cal', 'green', '요일 계획과 실적', ['지난 8주 기록으로 월요일부터 일요일까지 계획을 짜 둬요. 기록이 없으면 기본 계획으로 시작해요.', '운동을 저장하면 요일이 달라도 같은 종목, 같은 부위 계획에 맞춰 채워요.', '못 한 날은 홈에서 옮길 날을 골라 줘요. 한 번 누르면 옮겨지고, 건너뛰어도 돼요.', '모든 세트에서 횟수를 다 채우면 다음 계획 무게가 올라가요.', '한 달 동안 계획을 잘 지키면 홈에서 다음 단계를 제안해요. 누르기 전에는 바뀌지 않고, 바꾼 뒤에도 되돌릴 수 있어요.', '계획 고치기에서 매주 계획과 이번 주만의 계획을 따로 바꿔요.']],
     ['target', 'orange', '리포트 점수 100점', ['부위 볼륨 60점: 목표 부위 세트를 채운 만큼이에요.', '꾸준함 20점: 운동한 날 수예요. 유산소, 풋살만 한 날도 세요.', '성장 10점: 자주 하는 종목이 지난 4주 최고를 넘으면 받아요.', '균형 10점: 목표 밖 부위도 3세트씩 했는지 봐요.']],
+    ['dumbbell', 'blue', '총볼륨과 목표', ['총볼륨은 무게와 횟수를 곱해 모두 더한 값이에요. 워밍업 세트는 빼요.', '부위마다 목표 볼륨이 있어요. 처음에는 내 기록으로 추천하고, 홈의 「목표 바꾸기」에서 직접 정할 수 있어요.', '체중을 기록하면 풀 업과 딥스도 몸무게만큼 들어가요.', '볼륨이 늘어도 세트가 모자라면 알려 줘요. 근육을 키우는 양은 세트가 더 잘 나타내요.']],
+    ['flame', 'orange', '유산소', ['한 주 목표는 150분이에요. 숨찬 운동 1분은 2분으로 세요.', '리포트의 유산소에서 숨찬 정도와 빠진 시간을 고칠 수 있어요.']],
+    ['target', 'green', '복근 로드맵', ['체지방률을 넣으면 단계마다 줄일 무게와 기간, 이번 주 복근 운동을 보여 줘요.', '단계는 흔히 쓰는 기준이라 사람마다 달라요. 근거와 출처에서 논문을 볼 수 있어요.']],
     ['my', 'purple', '캐릭터', ['몸은 지난 두 주 평균 점수로 자라요.', '운동한 날은 캐릭터가 펌핑되고, 4일 넘게 쉬면 흐물해져요.', '바쁜 주는 「이번 주 쉼」을 누르면 계획과 평균에서 빠져요(4주에 1번).']],
     ['report', 'blue', '리포트', ['월요일마다 지난주 성적표가 나와요. 점수, 운동한 날, 가장 센 날, 이번 주 한 가지를 알려 줘요.', '나머지 차트는 접혀 있어요. 제목을 누르면 열려요.']],
     ['bell', 'orange', '알림', ['마이 > 알림에서 켜면 계획한 날에 그날 할 운동을 알려 줘요. 요일을 직접 골라도 돼요.', '그날 이미 운동했으면 울리지 않아요. 월요일 아침에는 성적표를 알려 줘요.']],
