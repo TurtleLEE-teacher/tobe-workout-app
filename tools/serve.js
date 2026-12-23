@@ -23,7 +23,10 @@ async function main() {
     const map = JSON.parse(fs.readFileSync(path.join(root, 'server', 'notion_map.example.json'), 'utf8'));
     const fn = createFakeNotion(map.dbs);
     const t = (s) => ({ title: [{ type: 'text', text: { content: s } }] });
-    for (const g of ['스쿼트', '벤치프레스', '랫풀다운(머신)', '시티드 로우', '케이블 크런치', '풋살']) fn.addPage(map.dbs.goals, { [map.props.goals.title]: t(g) });
+    // 요일, 세션, 무게가 든 목표 표(다음 단계 화면 시험용)
+    const GQ = map.props.goals, sel = (name) => ({ select: { name } }), num = (number) => ({ number });
+    for (const [g, s, d, o, kg, st, r, lo] of [['스쿼트', 'Lower A', '월', 1, 80, 3, 5, 4], ['레그 익스텐션 (머신)', 'Lower A', '월', 2, 30, 3, 12, 9], ['벤치프레스', 'Upper A', '화', 1, 60, 3, 5, 4], ['버터플라이 (펙덱)', 'Upper A', '화', 2, 20, 3, 10, 8], ['랫풀다운(머신)', 'Upper B', '목', 1, 50, 4, 10, 8], ['시티드 로우 (머신)', 'Upper B', '목', 2, 40, 4, 10, 8], ['케이블 크런치', 'Upper C', '금', 1, 40, 3, 15, 12], ['풋살', 'Futsal', '수']])
+      fn.addPage(map.dbs.goals, { [GQ.title]: t(g), [GQ.session]: sel(s), [GQ.day]: { multi_select: [{ name: d }] }, [GQ.unit]: sel(map.values.unit), ...(kg ? { [GQ.order]: num(o), [GQ.weight]: num(kg), [GQ.sets]: num(st), [GQ.reps]: num(r), [GQ.lo]: num(lo), [GQ.hi]: num(r) } : {}) });
     const realFetch = globalThis.fetch;
     // 가짜 노션 로그인(0.8.0): 허용 화면(/fake-notion)에서 고른 사람이 code 로 온다. owner 면 운영자
     const jr = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
