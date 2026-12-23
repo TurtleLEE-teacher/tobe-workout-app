@@ -824,6 +824,7 @@
   // 세부 기록의 유산소 종목 줄(「• 스피닝 (실내 자전거): 20분, 2.52km」)을 읽는다. 이름 없는 「유산소: …」, 풋살 줄은 합계라 읽지 않는다
   const CARDIO_LINE = /^[•\-]?\s*([^:]{1,40}?)\s*:\s*(?:([\d.]+)\s*분)?(?:\s*,\s*)?(?:([\d.]+)\s*km)?\s*$/i;
   function cardioLine(line) {
+    if (/^\s*◦/.test(line || '')) return null; // 메모 줄은 종목이 아니다(0.14.0)
     const m = String(line || '').trim().match(CARDIO_LINE);
     if (!m || (!(+m[2] > 0) && !(+m[3] > 0)) || /^(유산소|풋살|축구|메모)$/.test(m[1]) || !CARDIO_NAME.test(m[1])) return null;
     return { name: m[1], sec: +m[2] > 0 ? Math.round(+m[2] * 60) : null, km: +m[3] > 0 ? +m[3] : null };
@@ -1025,6 +1026,7 @@
   function noteFromDetail(detail, hasSets) {
     let lines = String(detail || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
     if (!lines.length) return '';
+    const runs = lines.map(cardioLine).filter(Boolean);
     lines = lines.filter((l) => !cardioLine(l)); // 유산소 종목 줄은 종목으로 들어온다
     const clean = (l) => l.replace(/^[•\-]\s*/, '')
       .replace(/\s*\((디렉터|추정 아님)[^)]*\)/g, '')
@@ -1033,7 +1035,7 @@
     // 화면에 필요 없는 기록 규칙, 출처, 검산 줄
     const junk = /(https?:\/\/|^(원본|Hevy)\s*:|매핑|메인\s*\d|슬롯|옵션에 없어|평균 계산 제외|^출처\s*:|Hevy|volume|vol\b|볼륨 검산|신규 목표 등록|세트 합계 \d+회 기입)/i;
     const keep = (l) => l && !junk.test(l) && !NOTE_CALC.test(l);
-    if (lines.some((l) => /^◦/.test(l))) return lines.filter((l) => /^◦/.test(l)).map((l) => l.replace(/^◦\s*(메모:\s*)?/, '')).map(clean).filter(keep).join('\n');
+    if (lines.some((l) => /^◦/.test(l))) return noteTrim(lines.filter((l) => /^◦/.test(l)).map((l) => l.replace(/^◦\s*(메모:\s*)?/, '')).map(clean).filter(keep).join('\n'), runs);
     let out = lines.map(clean);
     // 근력 날: 세트 줄(무게×횟수), 종목 이름만 있는 줄은 세트로 이미 보인다
     if (hasSets) out = out.filter((l) => !/^[^:]{1,40}:\s*[\d.,]+\s*(kg|회|x|×|\/)/i.test(l) && !/\d\s*(kg)?\s*[×x]\s*\d/i.test(l) && !/^[\[【][^\]】]*[\]】]$/.test(l) && !(/^[^\d]{1,30}$/.test(l) && /\((머신|바벨|덤벨|케이블|스미스)/.test(l)));
@@ -1381,6 +1383,19 @@
   const NOTE_CALC = /^(총\s*\d+\s*세트|총\s*[\d,.]+\s*kg|실제\s*총\s*\d|볼륨\s*(보존|환산|검산|계산)|실제\s*평균\s*중량|세트\s*합계)|볼륨\s*보존|속성\s*중량|역산|볼륨\s*[\d,.]+\s*kg\s*$|\d\.\d{5,}\s*kg/i;
   function noteView(note) {
     return String(note || '').split(/\n+|\s+\/\s+/).map((l) => l.trim()).filter((l) => l && !NOTE_CALC.test(l)).join('\n');
+  }
+  // 메모에서 그날 종목과 같은 유산소 줄(「유산소 기구: 20.1분, 2km」)을 뺀다(0.14.0). 종목을 고쳐도 메모에 옛 값이 남아 어긋나서다
+  function noteTrim(note, exercises) {
+    const ks = new Set((exercises || []).map((e) => exKey(e.name)));
+    if (!note || !ks.size) return String(note || '');
+    const dup = (p) => { const c = cardioLine(p.replace(/^\s*메모:\s*/, '')); return !!c && ks.has(exKey(c.name)); };
+    return String(note).split('\n').map((l) => { const ps = l.split(/\s+\/\s+/); return ps.some(dup) ? ps.filter((p) => !dup(p)).join(' / ') || null : l; }).filter((l) => l !== null).join('\n').trim();
+  }
+  // 가장 무거운 본세트의 자리(같으면 횟수가 많은 것). 견줄 것이 없거나 모두 같으면 -1
+  function bestSet(sets) {
+    const l = (sets || []).map((s, i) => ({ i, kg: kgOf(s), r: repsOf(s), w: s && s.type === 'w' })).filter((x) => x.r > 0 && !x.w);
+    if (l.length < 2 || l.every((x) => x.kg === l[0].kg && x.r === l[0].r)) return -1;
+    return l.reduce((a, x) => (x.kg > a.kg || (x.kg === a.kg && x.r > a.r) ? x : a)).i;
   }
   // 받침이 있으면 a, 없으면 b (은/는, 이/가, 을/를)
   function josa(word, a, b) {
@@ -2048,7 +2063,7 @@
   }
 
   return {
-    VERSION: '0.13.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.14.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, peekAi, photoCuts, photoDay, STILL_BIKE,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
@@ -2057,7 +2072,7 @@
     e1rm, weekBest, buildWeeks, weekScores, weekFutsal, isCardioExercise, mergeByName, learnAliases,
     THRESHOLDS, KEY3,
     SIX, LV_CUT, SCORE_GOAL, six, exKey, hasLift, isActiveDay, bests, weekScore100, level100, scoreHistory, needThisWeek, prTimeline, e1rmSeries, topLifts, freqLifts,
-    daysBetween, dowNum, noteView, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
+    daysBetween, dowNum, noteView, noteTrim, bestSet, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
     WEEK, p6, dayTitle, planDays, planWeek, planMoves, planBest, planTarget, planPropose, planFromGoals,
     LEVEL_RULE, SETS_TIER, isHurtNote, stepKg, levelCheck, levelDays,
     bwShare, bwAt, setLoad, exLoadVol, dayVol, weekVol, volGoals, volVerdict, niceKg, SIDE_SETS, metOf, futsalPace, cardioWeek, CARDIO_GOAL, runJump, ABS_STEPS, ABS_WORK, absPlan, bodyTrend,

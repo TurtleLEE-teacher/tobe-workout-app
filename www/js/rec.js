@@ -101,7 +101,14 @@
     if (e.m === 't') return toNum(s.sec) > 0;
     return toNum(s.km) > 0 || toNum(s.min) > 0;
   }
+  // 저장된 기록을 고칠 때(0.14.0): 세트마다 원래 값(o)을 들고 있다가, 손대지 않은 세트는 그대로 돌려준다(반올림, 드롭 세트 표시가 바뀌지 않게)
+  const untouched = (e, s) => { if (!s.o) return false; const b = setFrom(s.o, true, e); return ['kg', 'reps', 'sec', 'km', 'min', 'type'].every((k) => String(b[k]).trim() === String(s[k]).trim()); };
   function toSave(e, s) {
+    if (untouched(e, s)) return { ...s.o };
+    const r = readSet(e, s);
+    return r && s.o ? { ...s.o, ...r, type: s.type !== 'w' && s.o.type && s.o.type !== 'w' ? s.o.type : r.type } : r;
+  }
+  function readSet(e, s) {
     if (e.m === 'w' || e.m === 'b') {
       const reps = Math.round(toNum(s.reps) || 0), kg = kgIn(e, s.kg);
       return reps > 0 ? { kg: kg > 0 ? kg : null, reps, sec: null, km: null, type: s.type === 'w' ? 'w' : 'n' } : null;
@@ -499,14 +506,20 @@
     const w = S.workouts.find((x) => x.date === date);
     if (!w) return;
     const c = w.cardio || {};
-    S.rec = { ...blank(), date, mode: 'edit', note: w.note || '', futsal: !!w.futsal, km: c.km ? String(c.km) : '', min: c.min ? String(c.min) : '', steps: c.steps ? String(c.steps) : '' };
-    S.rec.exs = (w.exercises || []).map((e) => {
-      const m = metaOf(e.name);
-      const mm = core.isCardioExercise(e.name, e.sets) ? 'c' : e.sets.every((s) => !(s.reps > 0) && s.sec > 0) ? 't' : m.m === 'c' ? 'w' : m.m;
-      const u = mm === 'w' ? ui.unitFor(e.name) : 'kg';
-      return { name: e.name, p: m.p, m: mm, u, note: e.note || '', sets: e.sets.map((s) => setFrom(s, true, { u })) };
-    });
+    S.rec = { ...blank(), date, mode: 'edit', note: core.noteTrim(w.note, w.exercises), futsal: !!w.futsal, km: c.km ? String(c.km) : '', min: c.min ? String(c.min) : '', steps: c.steps ? String(c.steps) : '' };
+    S.rec.exs = (w.exercises || []).map(editable);
     saveDraft();
+  }
+  // 저장된 종목 하나를 입력 모양으로. 기록 방식은 실제 세트를 보고 정한다(사전에 시간 종목이어도 횟수로 적었으면 횟수로 보인다)
+  function kindOf(e) {
+    const m = metaOf(e.name).m, sets = e.sets || [];
+    if (core.isCardioExercise(e.name, sets)) return 'c';
+    if (sets.length && sets.every((s) => !(s.reps > 0) && s.sec > 0)) return 't';
+    return m === 'c' || m === 't' ? (sets.some((s) => s.kg > 0) ? 'w' : 'b') : m;
+  }
+  function editable(e) {
+    const m = kindOf(e), u = m === 'w' ? ui.unitFor(e.name) : 'kg';
+    return { name: e.name, p: metaOf(e.name).p, m, u, note: e.note || '', sets: (e.sets || []).map((s) => ({ ...setFrom(s, true, { u }), o: { ...s } })) };
   }
   function startNew(date) {
     if (S.rec.exs.length && S.rec.date !== date) { ui.toast('하던 기록이 있어요. 먼저 저장하거나 버려 주세요'); return false; }
@@ -701,5 +714,5 @@
     if (d && Array.isArray(d.exs)) { S.rec = { ...blank(), ...d, act: {} }; for (const e of S.rec.exs) e.name = ui.canonName(e.name); } // 이름을 바꾸기 전에 적던 기록도 새 이름으로
     renderTimer();
   }
-  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, startPlan, fill, names, known, lastKg, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
+  WM.mods.rec = { html, act, input, change, init, loadEdit, startNew, openPick, quickAdd, startRoutine, startPlan, fill, names, known, lastKg, cell: { kindOf, editable, newSet, toSave, untouched, setReady, prevText, lastOf, uName, isLb }, sheets: { pick: pickSheetHtml, recpend: pendSheetHtml, rtsave: routineSaveHtml, recdiscard: discardHtml } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
