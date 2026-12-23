@@ -1638,6 +1638,72 @@ test('Worker: /api/goals/step 은 목표 표를 한 단계만 바꾸고, 값이 
   } finally { globalThis.fetch = realFetch; }
 });
 
+// ============ 0.11.0: 유산소 보이기, 노션 바로 고치기, 읽는 단계 ============
+const runSet = (sec, km) => ({ kg: null, reps: null, sec, km, type: 'n' });
+test('유산소: 종목으로 적은 것, 그날 합계, 풋살을 한 줄씩 준다', () => {
+  const t = (w) => core.cardioItems(w).map((x) => x.name + ' ' + x.text);
+  eq(t({ exercises: [mkEx('스피닝 (실내 자전거)', [runSet(1200, 2.52)]), mkEx('풀 업', [set(null, 8)])], cardio: null }), ['스피닝 (실내 자전거) 20분, 2.52km']);
+  eq(t({ exercises: [], cardio: { min: 20.1, sec: 0, km: 2, steps: 0 } }), ['유산소 20분, 2km']);
+  eq(t({ exercises: [mkEx('유산소 기구', [runSet(1206, 2)])] }), ['유산소 20분, 2km']);
+  eq(t({ exercises: [], futsal: true, cardio: null }), ['풋살 ']); eq(t({ exercises: [], cardio: { steps: 8507 } }), ['유산소 걸음 8,507보']); eq(t(null), []); eq(t({ exercises: [mkEx('풀 업', [set(null, 8)])] }), []);
+});
+test('유산소: 노션 세부 기록에서 종목 이름을 되살리고 메모에는 남기지 않는다', () => {
+  const w = { note: '무릎 괜찮음', exercises: [mkEx('스피닝 (실내 자전거)', [runSet(1200, 2.52)]), mkEx('트레드밀 (러닝머신)', [runSet(615, 1.5)])], cardio: null };
+  const d = core.detailText(w); eq(core.cardioFromDetail(d), [{ name: '스피닝 (실내 자전거)', sec: 1200, km: 2.52 }, { name: '트레드밀 (러닝머신)', sec: 615, km: 1.5 }]);
+  assert.equal(core.noteFromDetail(d, false), '무릎 괜찮음'); assert.equal(core.noteFromDetail(core.detailText({ ...w, note: '' }), false), '');
+  eq(core.cardioFromDetail('• 유산소: 20분, 2km\n• 풋살 74분, 6km\n• 벤치프레스: 60kg×5\n플랭크: 60초\n러닝머신 오르막'), []); eq(core.parseDetailAll(d, []).sets, {});
+});
+test('AI 진행: 도중까지 온 답에서 읽은 줄과 나눈 종목만 센다', () => {
+  const full = JSON.stringify({ seen: 'TIME 20:00\nDISTANCE 2.52\nCAL "177"', date: '', exercises: [{ raw: 'a', name: '스피닝 (실내 자전거)', sets: [] }, { raw: 'b', name: '풀 업', sets: [] }] });
+  const p = (n) => core.peekAi(full.slice(0, n), true), at = (s) => full.indexOf(s) + s.length;
+  eq([p(0).s, p(0).lines], ['see', 0]); eq([p(at('20:0')).lines, p(at('2.5')).lines, p(at('2.5')).last], [0, 1, 'TIME 20:00']);
+  const a = p(at('177')); eq([a.s, a.lines], ['see', 2]); const b = p(at('"date"')); eq([b.s, b.lines, b.last], ['fill', 3, 'CAL "177"']);
+  eq(core.peekAi(full, true).names, ['스피닝 (실내 자전거)', '풀 업']); eq(p(at('풀')).names, ['스피닝 (실내 자전거)']); eq(core.peekAi('{"exercises":[{"name":"벤치', false), { s: 'fill', lines: 0, last: '', names: [] });
+});
+const sse = (o, stop, size) => {
+  const js = JSON.stringify(o), ev = [{ type: 'message_start' }, { type: 'content_block_start', content_block: { type: 'tool_use', name: 'report' } }];
+  for (let i = 0; i < js.length; i += size) ev.push({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: js.slice(i, i + size) } });
+  ev.push({ type: 'message_delta', delta: { stop_reason: stop || 'tool_use' } }, { type: 'message_stop' });
+  const all = new TextEncoder().encode(ev.map((e) => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''));
+  return new Response(new ReadableStream({ async start(c) { for (let i = 0; i < all.length; i += 97) { c.enqueue(all.slice(i, i + 97)); if (i % 970 === 0) await new Promise((r) => setTimeout(r, 40)); } c.close(); } }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+};
+test('Worker: live 로 부르면 읽는 단계를 한 줄씩 보내고, 막히면 다른 모델로 다시 읽는다', async () => {
+  const w = await loadWorker(), seen = [], jpg = '/9j/' + 'A'.repeat(100), env = newEnv({ CLAUDE_API_KEY: 'test-claude', AI_DAY_MAX: 1000 });
+  const out = { seen: 'TIME 20:00\nDISTANCE 2.52', ...aiOut({ exercises: [aiEx('자전거', '스피닝 (실내 자전거)', [aiSet({ min: 20, km: 2.52 })], { part: '유산소', kind: 'c' })] }) };
+  const go = async (b) => { const r = await w.fetch(new Request('https://wm.test/api/parse', { method: 'POST', headers: { 'x-app-key': env.APP_KEY }, body: JSON.stringify({ today: '2026-12-23', names: [], recent: [], live: 1, ...b }) }), env); return { r, l: (await r.text()).trim().split('\n').map((x) => JSON.parse(x)) }; };
+  let plan = [];
+  globalThis.fetch = async (u, o) => { seen.push(JSON.parse(o.body)); return plan.shift()(); };
+  try {
+    plan = [() => sse(out, '', 6)];
+    const a = await go({ photos: [jpg] }), k = a.l.map((x) => x.s);
+    assert.ok(/ndjson/.test(a.r.headers.get('content-type'))); assert.equal(seen[0].stream, true); assert.equal(k[0], 'got'); assert.equal(k[k.length - 1], 'done');
+    assert.ok(k.indexOf('see') > 0 && k.indexOf('fill') > k.indexOf('see'), k.join()); eq(a.l[a.l.length - 1].result, out); assert.ok(!JSON.stringify(a.l).includes('test-claude'));
+    plan = [() => new Response('{}', { status: 529 }), () => sse(out, '', 40)];
+    const b = await go({ text: '자전거 20분' }); assert.ok(b.l.some((x) => x.s === 'again')); assert.equal(b.l[b.l.length - 1].s, 'done'); assert.notEqual(seen[1].model, seen[2].model);
+    plan = [() => sse(out, 'max_tokens', 60), () => sse(out, 'max_tokens', 60)];
+    const c = await go({ photos: [jpg] }), f = c.l[c.l.length - 1]; eq([f.s, f.status], ['fail', 502]); assert.ok(/나눠서/.test(f.error));
+    const d = await go({ photos: ['x'] }); eq([d.r.status, d.l[0].ok], [400, false]); // 막힌 요청은 흘려 보내지 않는다
+  } finally { globalThis.fetch = realFetch; }
+});
+test('Worker: 있는 날에 덧붙인 기록은 adds, 바뀐 기록은 아니고, 저장 뒤 지문은 다시 읽은 것과 같다', async () => {
+  const w = await loadWorker(), env = newEnv(); seedFake();
+  const names = ['스쿼트', '벤치프레스', '랫풀다운(머신)', '풋살', '케이블 크런치'], rec = (x) => core.toDayRecord({ date: '2026-12-22', time: '08:00', title: '', note: '컨디션 보통', hevyUrl: '', cardio: null, futsal: false, exercises: [mkEx('벤치프레스', [set(60, 10), set(60, 9)])], ...x }, { goalNames: names });
+  const save = async (mode, r) => (await call(w, env, '/api/save', { method: 'POST', body: { mode, record: r } })).json;
+  try {
+    const r0 = rec({}), c0 = await save('commit', r0); assert.ok(c0.sig);
+    const same = await save('preview', r0); eq([same.diffs, same.words, same.sig === c0.sig], [[], false, true]);
+    const row = (await call(w, env, '/api/records?from=2026-12-22')).json.records[0]; assert.equal(NT.sigOf(row), c0.sig, '폰에서 센 지문과 같다');
+    const bench = mkEx('벤치프레스', [set(60, 10), set(60, 9)]), bike = mkEx('스피닝 (실내 자전거)', [runSet(1200, 2.52)]);
+    const add = await save('preview', rec({ exercises: [bench, bike] })); assert.equal(add.adds, true); assert.ok(add.diffs.length > 0);
+    assert.equal((await save('preview', rec({ exercises: [bench, mkEx('벤치프레스', [set(60, 8)])] }))).adds, true, '세트를 더함');
+    assert.equal((await save('preview', rec({ exercises: [mkEx('벤치프레스', [set(60, 10)]), bike] }))).adds, false, '세트가 빠짐');
+    assert.equal((await save('preview', rec({ exercises: [bench, bike], note: '' }))).adds, false, '메모가 빠짐');
+    const memo = await save('preview', rec({ note: '컨디션 보통 / 어깨 좋음' })); eq([memo.diffs, memo.words, memo.adds], [[], true, true]);
+    const c1 = await save('commit', rec({ exercises: [bench, bike] })); eq([c1.created, c1.sig !== c0.sig], [false, true]);
+    assert.equal((await save('preview', r0)).adds, false, '유산소가 빠짐');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 // ============ 실행 ============
 (async () => {
   let pass = 0, fail = 0, skip = 0;
