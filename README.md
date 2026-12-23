@@ -24,6 +24,13 @@
 | `tools/patch-android.js`, `tools/make-icons.js` | 권한(알림, 정확한 시각, 진동), 버전 번호, 아이콘(반반 얼굴), 알림 아이콘(흰 덤벨), 시작 화면 |
 | `.github/workflows/android.yml` | GitHub Actions 로 AAB(Play 업로드용)와 APK(폰 확인용)를 만들어 릴리스 `app-latest` 에 올린다 |
 
+## 0.10.0 (2026-12-23): 다음 단계 제안
+- 끝난 최근 4주 가운데 75% 넘는 주에서 계획 세트를 80% 넘게 했고 지난주도 지켰으면, 홈에 한 단계 올리자는 카드가 뜬다(core.levelCheck). 누르기 전에는 아무것도 바꾸지 않는다. 주간 계획 화면에는 늘 지금 상태가 보이고, 월요일 알림에도 한 줄 들어간다.
+- 한 번에 한 가지다. 무게(노션 표 계획만, 계획 무게로 모든 세트 횟수를 채운 종목 최대 3개) → 세트(목표에 모자란 부위에 1세트) → 리포트 목표(6, 10, 14세트). 무게 한 단계는 스쿼트 5kg, 덤벨 2kg, 파운드 머신 5lb, 나머지 2.5kg 다.
+- 바꾼 다음 주부터 2주는 다시 묻지 않는다. 그동안 주간 계획 화면에서 이전 계획으로 돌아갈 수 있다. 2주 내리 60% 아래거나 올린 무게로 두 번 하한 횟수를 못 채우면 내려가자고 한다.
+- 올리지 않는 때: 최근 4주 기록 메모에 다친 이야기가 있을 때, 부상 모드인 부위, 체중이 주 0.4% 넘게 빠지는 동안의 세트.
+- 노션 표 계획이면 Worker `POST /api/goals/step` 이 표의 무게나 세트와 목표 설정일을 바꾼다. 표의 값이 앱이 본 값과 다르면 409 로 멈추고 아무것도 바꾸지 않는다.
+
 ## 0.9.2 (2026-12-22): 사진으로 적기 (클로드 AI)
 - 연결 키가 있는 폰의 기록 화면 「글이나 사진으로 적기」에 「사진 찍기」, 「앨범에서」가 생겼다(PC 는 「사진 올리기」). 유산소 기구 계기판, 워치나 운동 앱 화면, 손으로 쓴 운동 노트를 읽어 종목, 세트, 시간, 날짜를 입력란에 채운다. 보고 「끝내고 저장」을 눌러야 저장된다.
 - 앱이 긴 변 1568px JPEG 로 줄여 보낸다. 새로 그리므로 GPS 같은 사진 속 정보는 빠진다. 스크롤 캡처처럼 긴 화면은 조금 겹쳐 나눈다(core.photoCuts). 한 번에 4장, 조각까지 6장이다. 서버와 폰에 사진을 남기지 않는다.
@@ -131,6 +138,7 @@ Aside 샌드박스처럼 `C:\` 를 읽지 못하는 곳에서는 node 에 `--pre
 |---|---|
 | `GET /api/health` | `{ ok, notion }` |
 | `GET /api/goals` | `{ ok, goals: [운동명...] }` |
+| `POST /api/goals/step` `{ changes:[{ n, s, prop:'kg'\|'s', from, to }] }` | `{ ok, goals, plan }` 목표 표를 한 단계(최대 3개). 값이 다르면 409 |
 | `GET /api/records?from=YYYY-MM-DD&to=` | `{ ok, records: [{ date, time, detail, sets, mains, parts, types, abs, cardio, pageUrl }] }` 세부 기록을 `core.parseDetail` 로 세트까지 푼다. 노션 100개씩 넘긴다 |
 | `POST /api/save` `{ mode:'preview', record }` | `{ ok, exists, pageUrl, diffs:[{ field, notion, app }] }` |
 | `POST /api/save` `{ mode:'commit', record }` | `{ ok, pageUrl, created, newGoals }` |
