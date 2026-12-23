@@ -568,3 +568,13 @@ details.gd li + li { margin-top: 4px; }
 .pe { display: flex; align-items: center; gap: 8px; min-height: 56px; border-top: 1px solid var(--line2); } .pe:first-child { border-top: 0; } .pe .grow b { display: block; font-size: 15px; font-weight: 700; } .pe .grow .xs { display: block; margin-top: 4px; }
 .pe-s { flex: none; display: flex; align-items: center; gap: 4px; } .pe-s b { width: 28px; text-align: center; font-size: 16px; }
 .pe-s button { width: 44px; height: 44px; border-radius: var(--r3); background: var(--pri-l); color: var(--pri-d); font-size: 20px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; } .pe-s button .ico { width: 20px; height: 20px; }
+/* 다음 단계(0.10.0) */
+.lv-l { margin-top: 12px; padding: 4px 16px; border-radius: var(--r2); background: var(--line2); }
+.lv-r { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 15px; }
+.lv-r + .lv-r { border-top: 1px solid var(--line); }
+.lv-r .grow { min-width: 0; } .lv-r > .num { flex: none; white-space: nowrap; } .lv-r > b { color: var(--pri-d); }
+.lv-r .ico { width: 12px; height: 12px; color: var(--ink4); flex: none; }
+.lv-p { margin: 12px 0 0; line-height: 1.6; }
+.lv-w { display: flex; gap: 8px; margin-top: 12px; }
+.lv-w span { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border-radius: var(--r3); background: var(--line2); color: var(--ink3); font-size: 12px; }
+.lv-w b { font-size: 15px; color: var(--ink2); } .lv-w .ok { background: #e7f8ef; } .lv-w .ok b { color: #0a8f56; }
