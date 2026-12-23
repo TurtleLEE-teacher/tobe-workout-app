@@ -1809,6 +1809,114 @@ test('볼륨 화면: index 와 백업에 들어 있고, 서버로 보내는 코�
   assert.ok(!/fetch\(|WM\.api|api\./.test(v)); assert.ok(/부위별 목표 볼륨/.test(fs.readFileSync(path.join(root, 'www', 'privacy.html'), 'utf8')));
 });
 
+// ============ 0.14.0: 캘린더 하루 기록을 세트 표로, 종목 하나만 고치기 (2026-12-23) ============
+test('noteTrim: 메모에서 그날 종목과 같은 유산소 줄만 뺀다', () => {
+  const exs = [mkEx('벤치 프레스 (바벨)', [set(60, 5)]), mkEx('유산소 기구', [{ kg: null, reps: null, sec: 1206, km: 2, type: 'n' }])];
+  assert.equal(core.noteTrim('유산소 기구: 20.1분, 2km', exs), '');
+  assert.equal(core.noteTrim('어깨 뻐근함\n유산소 기구: 20.1분, 2km\n다음엔 천천히', exs), '어깨 뻐근함\n다음엔 천천히');
+  assert.equal(core.noteTrim('어깨 뻐근함 / 유산소 기구: 20.1분, 2km', exs), '어깨 뻐근함');
+  assert.equal(core.noteTrim('스피닝: 20분, 2.5km', exs), '스피닝: 20분, 2.5km'); // 그날 종목에 없으면 남긴다
+  assert.equal(core.noteTrim('유산소 기구가 삐걱거림', exs), '유산소 기구가 삐걱거림');
+  assert.equal(core.noteTrim('컨디션 좋음', []), '컨디션 좋음');
+});
+test('noteFromDetail: 노션 메모 줄에 든 유산소 줄은 종목과 겹치면 뺀다. 메모 줄은 종목으로 읽지 않는다', () => {
+  const d = '◦ 메모: 유산소 기구: 20.1분, 2km\n◦ 어깨 뻐근함\n• 유산소 기구: 20.1분, 2km';
+  assert.equal(core.noteFromDetail(d, true), '어깨 뻐근함');
+  assert.equal(core.cardioFromDetail(d).length, 1);
+  assert.equal(core.cardioLine('◦ 스피닝: 20분, 2km'), null);
+});
+test('bestSet: 가장 무거운 본세트, 같으면 횟수가 많은 것', () => {
+  assert.equal(core.bestSet([set(60, 5), set(80, 3), set(80, 5), set(75, 4)]), 2);
+  assert.equal(core.bestSet([set(100, 1, 'w'), set(60, 5), set(70, 3)]), 2);
+  assert.equal(core.bestSet([set(30, 10), set(30, 10)]), -1);
+  assert.equal(core.bestSet([set(30, 10)]), -1);
+});
+// rec.js 와 cal.js 를 가짜 화면으로 띄운다
+function dayScreen(workouts, opt) {
+  opt = opt || {};
+  const S = { workouts, weights: [], myEx: [], parts: {}, units: {}, prof: {}, goals: [], cal: {}, routines: [], configured: false, sheet: null }, saved = [], toasts = [];
+  const doc = { querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, body: { classList: { toggle() {} } } };
+  const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const ui = {
+    S, esc, core, toNum: (v) => { const n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : null; }, nonEmpty: (s) => !!String(s || '').trim(),
+    ICON: {}, partDict: () => ({}), unitFor: () => opt.unit || 'kg', wNum: (kg, u) => (u === 'lb' ? core.toLb(kg) : core.round1(kg)), setsLine: () => '', mdLabel: (d) => d, dowOf: () => '화', dayKind: () => 'lift', isLiftDay: () => true,
+    weekOf: () => ({ rest: true, total: 0 }), signal: () => '', extrasCardio: () => null, render() {}, renderSheet() {}, openSheet(n) { S.sheet = n; }, closeSheet() { S.sheet = null; }, goTab(t) { S.tab = t; }, toast: (m, ms, act) => toasts.push({ m, act }),
+    saveWorkout: async (w) => { saved.push(JSON.parse(JSON.stringify(w))); const i = S.workouts.findIndex((x) => x.date === w.date); S.workouts[i] = w; return { msg: '저장했어요', openDiff: false }; },
+  };
+  const WM = { ui, core, store: { setSetting: async () => {}, setDict: async () => {} }, exdb: { find: () => null }, mods: {} };
+  const box = { WM, document: doc, console, scrollTo() {}, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} };
+  const vm = require('vm'); vm.createContext(box);
+  for (const f of ['rec.js', 'cal.js']) vm.runInContext(fs.readFileSync(path.join(root, 'www', 'js', f), 'utf8'), box);
+  const cal = box.WM.mods.cal, rec = box.WM.mods.rec;
+  return { S, saved, toasts, cal, rec, act: (a, ds) => cal.act(a, null, ds || {}), type: (f, si, value) => cal.input({ dataset: { dx: f, si: String(si) }, value }) };
+}
+const DAY = '2026-12-22', plain = (x) => JSON.parse(JSON.stringify(x));
+const benchDay = () => ({
+  date: DAY, time: '19:10', title: '가슴', note: '유산소 기구: 20.1분, 2km', seen: 'sig-1', futsal: false, cardio: null, source: 'notion',
+  exercises: [
+    { name: '벤치 프레스 (바벨)', src: '바벨 벤치', note: '어깨 조심', sets: [set(60, 5), set(80, 5), set(80, 5), set(80, 3), { ...set(75, 4), type: 'd', rpe: 9 }] },
+    { name: '케이블 플라이 크로스오버', note: '', sets: [set(30, 10), set(30, 9)] },
+    { name: '유산소 기구', note: '', sets: [{ kg: null, reps: null, sec: 1207, km: 2, type: 'n' }] },
+  ],
+});
+test('캘린더: 종목마다 세트를 한 줄씩 보이고 가장 무거운 세트를 표시한다', () => {
+  const p = dayScreen([benchDay()]);
+  p.S.cal = { month: '2026-12', sel: DAY };
+  const h = p.cal.html();
+  assert.equal((h.match(/class="dxr num/g) || []).length, 8); assert.equal((h.match(/dxr num best/g) || []).length, 2);
+  assert.ok(/60<small>kg<\/small><\/span><span>5<small>회<\/small><\/span><span>300<small>kg/.test(h));
+  assert.ok(/20\.1<small>분/.test(h) && /6<small>km\/h/.test(h)); assert.ok(!/메모: 유산소 기구/.test(h));
+  assert.ok(/메모: 어깨 조심/.test(h));
+});
+test('종목 하나 고치기: 바꾼 세트만 바뀌고 다른 세트, 다른 종목, 원래 이름, 노션 지문은 그대로다', async () => {
+  const p = dayScreen([benchDay()]);
+  await p.act('exedit', { date: DAY, i: '0', si: '3' });
+  assert.equal(p.S.sheet, 'exedit'); assert.equal(p.S.dx.at, 3);
+  p.type('reps', 3, '4'); await p.act('exsave');
+  assert.equal(p.saved.length, 1);
+  const w = p.saved[0], want = benchDay(); want.exercises[0].sets[3].reps = 4;
+  eq(w.exercises, want.exercises); // 드롭 세트 표시(d), rpe, src, 1207초도 그대로
+  assert.equal(w.seen, 'sig-1'); assert.equal(w.time, '19:10'); assert.equal(w.source, 'manual'); assert.equal(w.note, '');
+  assert.equal(p.S.sheet, null);
+  await p.toasts[p.toasts.length - 1].act.fn(); // 되돌리기
+  eq(p.saved[1].exercises, benchDay().exercises);
+});
+test('종목 하나 고치기: 세트 더하기, 지우기, 올리기, 워밍업, 처음 값으로, 종목 빼기', async () => {
+  const p = dayScreen([benchDay()]), rows = () => plain(p.S.dx.e.sets.map((s) => [s.kg, s.reps, s.type]));
+  await p.act('exedit', { date: DAY, i: '1', si: '1' });
+  await p.act('exstep', { f: 'kg', d: '2.5' }); await p.act('exaddset'); await p.act('exw', { si: '0' });
+  eq(rows(), [['30', '10', 'w'], ['32.5', '9', 'n'], ['32.5', '9', 'n']]);
+  await p.act('exreset'); eq(rows(), [['30', '10', 'n'], ['30', '9', 'n']]);
+  await p.act('exsave'); assert.equal(p.saved.length, 0); assert.ok(/바뀐 것이 없어요/.test(p.toasts.pop().m));
+  await p.act('exedit', { date: DAY, i: '1' }); await p.act('exdelset', { si: '0' }); await p.act('exdelset', { si: '0' }); // 마지막 하나는 안 지운다
+  assert.equal(p.S.dx.e.sets.length, 1); await p.act('exsave'); eq(p.saved[0].exercises[1].sets, [set(30, 9)]);
+  await p.act('exedit', { date: DAY, i: '1' }); await p.act('exdrop'); eq(p.saved[1].exercises.map((e) => e.name), ['벤치 프레스 (바벨)', '유산소 기구']);
+});
+test('종목 하나 고치기: 횟수가 비면 저장하지 않고, 그 사이 기록이 바뀌면 덮지 않는다', async () => {
+  const p = dayScreen([benchDay()]);
+  await p.act('exedit', { date: DAY, i: '0' }); p.type('reps', 1, ''); await p.act('exsave');
+  assert.equal(p.saved.length, 0); assert.ok(/2번째 세트에 횟수를/.test(p.toasts.pop().m));
+  p.type('reps', 1, '6'); p.S.workouts[0] = { ...benchDay(), exercises: [mkEx('벤치 프레스 (바벨)', [set(90, 1)])] };
+  await p.act('exsave'); assert.equal(p.saved.length, 0); assert.ok(/그 사이 기록이 바뀌었어요/.test(p.toasts.pop().m));
+});
+test('종목 하나 고치기: 유산소는 시간과 거리만, 파운드 종목은 안 건드린 세트의 kg 이 그대로다', async () => {
+  const p = dayScreen([benchDay()]);
+  await p.act('exedit', { date: DAY, i: '2' }); p.type('min', 0, '25'); await p.act('exsave');
+  eq(p.saved[0].exercises[2].sets, [{ kg: null, reps: null, sec: 1500, km: 2, type: 'n' }]);
+  const d = benchDay(); d.exercises = [mkEx('레그 프레스', [set(45.3, 10), set(45.3, 8)])];
+  const q = dayScreen([d], { unit: 'lb' });
+  await q.act('exedit', { date: DAY, i: '0' }); q.type('reps', 1, '9'); await q.act('exsave');
+  eq(q.saved[0].exercises[0].sets[0], set(45.3, 10)); assert.equal(q.saved[0].exercises[0].sets[1].reps, 9);
+});
+test('하루 전체 고치기: 손대지 않은 세트는 드롭 세트 표시와 초까지 그대로 저장한다', async () => {
+  const p = dayScreen([benchDay()]);
+  p.rec.loadEdit(DAY); assert.equal(p.S.rec.note, '');
+  p.S.rec.exs[0].sets[0].kg = '62.5'; await p.rec.act('rfinish', null, {});
+  assert.equal(p.saved.length, 1);
+  const want = benchDay().exercises.map((e) => e.sets); want[0][0].kg = 62.5;
+  eq(p.saved[0].exercises.map((e) => e.sets), want);
+});
+
 // ============ 실행 ============
 (async () => {
   let pass = 0, fail = 0, skip = 0;
