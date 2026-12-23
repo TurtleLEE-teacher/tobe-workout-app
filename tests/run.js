@@ -1569,6 +1569,75 @@ test('Worker: /api/goals 가 운동 목표 표의 요일과 세션을 계획으�
   } finally { globalThis.fetch = realFetch; }
 });
 
+// ============ 다음 단계 제안 (0.10.0) ============
+// 월 스쿼트 3x5 100kg, 목 벤치 3x5 80kg. weeks: 지난주부터 거꾸로, 참이면 다 함, 거짓이면 스쿼트 1세트만
+const LVP = (src, over) => ({ v: 1, src, at: '2026-01-01', days: { 1: { k: 'lift', t: '하체', x: [{ ...pe('스쿼트', 3, 5, 100), p: '하체', lo: 3, gn: '스쿼트', gs: 'Lower A' }] }, 4: { k: 'lift', t: '가슴', x: [{ ...pe('벤치 프레스 (바벨)', 3, 5, 80), p: '가슴', gn: '벤치프레스', gs: 'Upper B' }] }, ...(over || {}) } });
+const lvWs = (weeks, o) => weeks.flatMap((ok, i) => { const m = core.addDays(PMON, -7 * (i + 1)); return ok ? [pday(m, [mkEx('스쿼트', reps(3, 100, (o && o.r) || 5))]), pday(core.addDays(m, 3), [mkEx('벤치 프레스 (바벨)', reps(3, 80, 4))])] : [pday(m, [mkEx('스쿼트', reps(1, 100, 5))])]; }).sort((a, b) => (a.date < b.date ? -1 : 1));
+const lv = (o) => core.levelCheck({ plan: LVP('goals'), planWk: {}, workouts: lvWs([1, 1, 1, 1]), today: '2026-12-23', prof: { parts: ['하체', '가슴'], sets: 3 }, ...o });
+test('다음 단계: 4주를 지키고 횟수를 다 채운 종목만 무게를 한 단계 올리자고 한다', () => {
+  const r = lv();
+  eq([r.status, r.kind, r.n, r.good], ['up', 'kg', 4, 4]);
+  eq(r.changes.map((c) => [c.n, c.gs, c.prop, c.from, c.to]), [['스쿼트', 'Lower A', 'kg', 100, 105]], '횟수를 못 채운 벤치는 빠진다');
+  const h = lv({ workouts: lvWs([1, 1, 1, 1], { r: 4 }) });
+  eq([h.status, h.close.h, h.close.s], ['hold', 0, 3]);
+});
+test('다음 단계: 못 지킨 주가 많거나 지난주를 못 지켰으면 몇 주 남았는지만 알린다', () => {
+  eq([lv({ workouts: lvWs([1, 1, 1, 0]) }).status, lv({ workouts: lvWs([0, 1, 1, 1]) }).status], ['up', 'almost']);
+  eq([lv({ workouts: lvWs([0, 1, 1, 1]) }).left, lv({ workouts: lvWs([1, 0, 0, 1]) }).left], [1, 2]);
+  eq([lv({ workouts: lvWs([1]) }).status, lv({ workouts: [] }).status, lv({ plan: { days: {} } }).status], ['nolog', 'nolog', 'none']);
+  const q = lv({ workouts: lvWs([0, 1, 1, 1, 1]), rest: [core.addDays(PMON, -7)] }); eq([q.n, q.good, q.status], [4, 4, 'hold'], '쉼 주는 세지 않는다. 그 주에 1세트만 한 스쿼트는 아직 올리지 않는다');
+});
+test('다음 단계: 다친 기록이 있으면 4주 동안 올리지 않고, 다 나았다고 하면 다시 본다', () => {
+  const ws = lvWs([1, 1, 1, 1]); ws.push(pday('2026-12-21', [mkEx('스쿼트', reps(3, 100, 5))])); ws[ws.length - 1].note = '발목 부상, 상체만';
+  const r = lv({ workouts: ws }); eq([r.status, r.date, r.until], ['hurt', '2026-12-21', '2027-01-19']);
+  assert.equal(lv({ workouts: ws, log: { heal: '2026-12-21' } }).status, 'up');
+  eq(['발목 통증 있음', '무릎 접질림', '통증 없음', '부상 예방 스트레칭', '컨디션 좋음', ''].map(core.isHurtNote), [true, true, false, false, false, false]);
+  assert.notEqual((lv({ injuries: [{ part: '하체', from: '2026-12-01' }] }).changes[0] || {}).g, '하체', '부상 모드인 부위는 올리지 않는다');
+});
+test('다음 단계: 바꾼 뒤 2주는 기다리고, 버거우면 이전으로 돌아가자고 한다', () => {
+  const log = { n: 1, at: '2026-12-15', up: true, kind: 'kg', changes: [{ prop: 'kg', day: 1, n: '스쿼트', from: 95, to: 100, r: 5, lo: 3 }] };
+  const w = lv({ log }); eq([w.status, w.until], ['wait', '2027-01-04']);
+  const bad = [pday('2026-12-17', [mkEx('스쿼트', reps(3, 100, 2))]), pday('2026-12-21', [mkEx('스쿼트', reps(3, 100, 2))])];
+  const b = lv({ log, workouts: bad }); eq([b.status, b.why, b.changes[0].from], ['back', 'heavy', 95]);
+  const low = lv({ log: { ...log, at: '2026-12-02', kind: 'sets', changes: [] }, workouts: lvWs([0, 0, 1, 1]) }); eq([low.status, low.why], ['back', 'low']);
+  assert.equal(lv({ log: { ack: '2026-12-20' } }).snooze, true); assert.equal(lv({ log: { ack: '2026-12-01' } }).snooze, false);
+});
+test('다음 단계: 앱 계획은 목표에 모자란 부위에 1세트, 다 차면 다음 목표까지, 체중이 빠지면 늘리지 않는다', () => {
+  const A = { plan: LVP('auto'), prof: { parts: ['하체', '가슴'], sets: 6 } };
+  const r = lv(A); eq([r.status, r.kind, r.part, r.from, r.to, r.changes.length], ['up', 'sets', '하체', 3, 4, 1]);
+  assert.equal(lv({ ...A, weights: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-22', kg: 78 }] }).status, 'cut');
+  assert.equal(lv({ ...A, weights: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-22', kg: 79.5 }] }).status, 'up');
+  eq([lv({ ...A, prof: { parts: ['하체', '가슴'], sets: 3 } }).goalTo, core.SETS_TIER], [6, [6, 10, 14]]);
+  const big = { k: 'lift', t: '하체', x: [{ ...pe('스쿼트', 5, 5, 100), p: '하체' }, { ...pe('레그 프레스', 5, 10, 100), p: '하체' }] };
+  const ws = [1, 2, 3, 4].map((i) => pday(core.addDays(PMON, -7 * i), [mkEx('스쿼트', reps(5, 100, 5)), mkEx('레그 프레스', reps(5, 100, 10))])).reverse();
+  const t = lv({ plan: { v: 1, src: 'auto', at: '', days: { 1: big } }, workouts: ws, prof: { parts: ['하체'], sets: 6 } }); eq([t.status, t.kind, t.from, t.to], ['up', 'tier', 6, 10]);
+  assert.equal(lv({ plan: { v: 1, src: 'auto', at: '', days: { 1: big } }, workouts: ws, prof: { parts: ['하체'], sets: 10 } }).status, 'top', '하루에 한 부위 11세트가 끝이다');
+});
+test('다음 단계: 무게 한 단계와 계획에 넣고 되돌리기', () => {
+  eq([core.stepKg('스쿼트', 100), core.stepKg('덤벨 컬', 10), core.stepKg('벤치 프레스 (바벨)', 80), core.toLb(core.stepKg('랫 풀다운 (머신)', core.fromLb(100), 'lb'))], [105, 12, 82.5, 105]);
+  const p = LVP('auto'), ch = [{ prop: 's', day: 1, n: '스쿼트', from: 3, to: 4 }];
+  const up = core.levelDays(p.days, ch); eq([up[1].x[0].s, p.days[1].x[0].s], [4, 3], '원래 계획은 그대로');
+  eq(core.levelDays(up, ch, true), JSON.parse(JSON.stringify(p.days)));
+  assert.equal(core.levelDays(up, ch), null, '그사이 바뀐 종목은 건드리지 않는다');
+});
+test('Worker: /api/goals/step 은 목표 표를 한 단계만 바꾸고, 값이 다르면 아무것도 바꾸지 않는다(가짜 노션)', async () => {
+  const w = await loadWorker(); const env = newEnv(); const fake = createFakeNotion(map.dbs); globalThis.fetch = fake.fetch;
+  try {
+    const row = (n, s, d, kg, sets) => fake.addPage(map.dbs.goals, { [GP.title]: text(n), [GP.session]: { select: { name: s } }, [GP.day]: { multi_select: [{ name: d }] }, [GP.order]: { number: 1 }, [GP.unit]: { select: { name: map.values.unit } }, [GP.weight]: { number: kg }, [GP.sets]: { number: sets }, [GP.reps]: { number: 5 } });
+    row('스쿼트', 'Lower A', '월', 100, 3); row('벤치프레스', 'Upper A', '화', 80, 3); row('벤치프레스', 'Upper B', '목', 70, 4);
+    const step = (changes, o) => call(w, env, '/api/goals/step', { method: 'POST', body: { changes }, ...(o || {}) });
+    const patches = () => fake.calls.filter((c) => c.method === 'PATCH').length;
+    const c1 = { n: '스쿼트', s: 'Lower A', prop: 'kg', from: 100, to: 105 }, c2 = { n: '벤치프레스', s: 'Upper B', prop: 's', from: 4, to: 5 };
+    assert.equal((await step([c1], { key: 'nope' })).status, 401);
+    eq([(await step([])).status, (await step([{ ...c1, to: 120 }])).status, (await step([{ ...c1, prop: 'memo' }])).status, (await step([{ ...c1, n: '없는 것' }])).status], [400, 400, 400, 404]);
+    assert.equal((await step([c1, { ...c2, from: 3, to: 4 }])).status, 409); assert.equal(patches(), 0, '하나라도 다르면 아무것도 바꾸지 않는다');
+    const r = await step([c1, c2]); assert.equal(r.status, 200);
+    eq(r.json.plan.map((x) => [x.n, x.s, x.kg, x.st]), [['스쿼트', 'Lower A', 105, 3], ['벤치프레스', 'Upper A', 80, 3], ['벤치프레스', 'Upper B', 70, 5]]);
+    eq(Object.keys(fake.calls.find((c) => c.method === 'PATCH').body.properties).sort(), [GP.date, GP.weight].sort());
+    const p = core.planFromGoals(r.json.plan, '2026-12-22', null, {}); eq([p.days[1].x[0].gn, p.days[1].x[0].gs], ['스쿼트', 'Lower A']);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 // ============ 실행 ============
 (async () => {
   let pass = 0, fail = 0, skip = 0;
