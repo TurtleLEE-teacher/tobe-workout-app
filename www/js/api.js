@@ -53,6 +53,7 @@
     health: via(() => WM.link.health(), () => call('GET', '/api/health')),
     goals: via(async () => [], async () => (await call('GET', '/api/goals')).goals || []),
     goalInfo: via(async () => ({ goals: [], plan: null }), async () => { const d = await call('GET', '/api/goals'); return { goals: d.goals || [], plan: d.plan || null }; }), // 목표 이름과 요일 계획(0.9.0)
+    goalStep: async (changes) => { const d = await call('POST', '/api/goals/step', { changes }); return { goals: d.goals || [], plan: d.plan || null }; }, // 다음 단계: 노션 목표 표를 한 단계(0.10.0, 연결 키가 있을 때만)
     records: via((from, to) => WM.link.records(from, to), async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || []),
     save: via((m, record) => WM.link.save(m, record), (m, record) => call('POST', '/api/save', { mode: m, record })),
     parse: async (body) => (await call('POST', '/api/parse', body, 58000)).result, // 글을 AI 로 읽는다(0.7.0)

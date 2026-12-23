@@ -34,7 +34,7 @@
     }
     if (ch || !S.planWk[thisMon()]) { stamp(); save(); }
   }
-  async function load() { S.plan = await store.getSetting('plan', null); S.planWk = await store.getSetting('planWk', {}); bump(); }
+  async function load() { S.plan = await store.getSetting('plan', null); S.planWk = await store.getSetting('planWk', {}); S.lv = await store.getSetting('lv', {}); bump(); }
   // 노션 운동 목표 표를 다시 읽었을 때. 직접 고친 계획은 덮지 않는다
   function nameOf(goal) {
     const cn = ui.canonName(goal);
@@ -138,6 +138,81 @@
     }).join('');
   }
 
+  // ---------- 다음 단계(0.10.0): 계획을 잘 지킨 주가 쌓이면 한 단계 올리자고 한다 ----------
+  // 계산은 core.levelCheck. 누르기 전에는 아무것도 바꾸지 않는다. S.lv: { n 오른 횟수, at, up, ack, heal, kind, changes, from, to }
+  let lvMemo = null, lvKey = '', lvBusy = false;
+  function level() {
+    ensure();
+    const today = core.todayKST(), key = [ver, S.dataVer, S.workouts.length, today, S.rest.join(','), JSON.stringify([S.injuries, S.prof, S.lv]), S.weights.length].join('|');
+    if (!lvMemo || key !== lvKey) { lvKey = key; lvMemo = core.levelCheck({ plan: S.plan, planWk: S.planWk, workouts: S.workouts, today, prof: S.prof, rest: S.rest, injuries: S.injuries, userDict: ui.partDict(), unitOf: ui.unitFor, weights: S.weights, log: S.lv }); }
+    return lvMemo;
+  }
+  const saveLv = (v) => { S.lv = v; bump(); return store.setSetting('lv', v); };
+  const lvVal = (c, v) => (c.prop === 'kg' ? ui.wTxt(v, ui.unitFor(c.n)) : v + '세트');
+  const lvRows = (r, back) => (r.changes || []).map((c) => '<div class="lv-r"><span class="grow">' + esc(c.n) + '</span><span class="num muted">' + esc(lvVal(c, back ? c.to : c.from)) + '</span>' + ICON.right + '<b class="num">' + esc(lvVal(c, back ? c.from : c.to)) + '</b></div>').join('');
+  const kept = (r) => '최근 ' + r.n + '주 중 ' + r.good + '주, 계획 세트를 80% 넘게 했어요.';
+  // [제목, 이유, 해 보는 법]
+  function lvText(r) {
+    const dd = (d) => ui.mdLabel(d);
+    if (r.status === 'up' && r.kind === 'kg') { const c = r.changes[0]; return [r.changes.length > 1 ? r.changes.length + '종목 무게를 올릴 때예요' : '무게를 한 단계 올릴 때예요', kept(r) + ' 지난번에 계획한 횟수도 모든 세트에서 채웠어요.', r.changes.length === 1 && c.lo && c.lo < c.r ? '처음에는 횟수가 ' + c.lo + '회까지 줄어도 괜찮아요. 2주 동안 다시 ' + c.r + '회로 늘려 가요.' : '처음에는 횟수가 한두 번 줄어도 괜찮아요. 2주 동안 다시 채워 가요.']; }
+    if (r.status === 'up' && r.kind === 'sets') return [r.part + ' 세트를 하나 늘릴 때예요', kept(r) + ' ' + r.part + core.josa(r.part, '은', '는') + ' 한 주 ' + r.from + '세트에서 ' + r.to + '세트가 돼요.', '무게는 그대로 두고 세트만 더해요. 마지막 세트에서 2번쯤 더 할 수 있을 만큼만 힘을 써요.'];
+    if (r.status === 'up') return ['목표를 부위마다 주 ' + r.to + '세트로 올릴 때예요', kept(r) + ' 계획도 이미 ' + r.to + '세트를 채우고 있어요.', '요일 계획은 그대로예요. 리포트 점수의 목표만 ' + r.from + '세트에서 ' + r.to + '세트로 바뀌어요.'];
+    if (r.status === 'back') return ['한 단계 내려가는 게 좋아요', r.why === 'heavy' ? '올린 무게로 두 번 했는데 횟수를 못 채웠어요.' : '바꾼 뒤 2주 동안 계획을 60%도 못 했어요.', '내려가서 2주 채우고 다시 올리는 편이 더 빨라요.'];
+    if (r.status === 'hurt') return ['지금은 올리지 않아요', dd(r.date) + ' 기록 메모에 다친 이야기가 있어요. ' + dd(r.until) + '부터 다시 볼게요.', '다친 곳을 안 쓰는 운동만 지금 계획대로 이어 가요.'];
+    if (r.status === 'wait') return ['바꾼 계획에 익숙해지는 중이에요', dd(r.until) + '부터 다시 봐요. ' + r.left + '일 남았어요.', ''];
+    if (r.status === 'nolog') return ['아직 지켜보는 중이에요', '끝난 주가 ' + r.left + '주 더 쌓이면 올릴지 알려 줄게요.', ''];
+    if (r.status === 'almost') return ['조금만 더 하면 올릴 수 있어요', '최근 ' + r.n + '주 중 ' + r.good + '주를 지켰어요. ' + r.left + '주 더 계획 세트를 80% 넘게 하면 다음 단계를 제안해요.', ''];
+    if (r.status === 'hold') return ['지금 무게를 채우는 중이에요', kept(r) + ' ' + r.close.n + core.josa(r.close.n.replace(/\s*\([^)]*\)\s*$/, ''), '은', '는') + ' 지난번 ' + r.close.s + '세트 중 ' + r.close.h + '세트에서 ' + r.close.r + '회를 했어요.', '모든 세트에서 채우면 무게를 올리자고 할게요.'];
+    if (r.status === 'cut') return ['체중이 빠지는 동안은 세트를 늘리지 않아요', kept(r) + ' 지금은 무게를 지키는 것만으로 충분해요.', ''];
+    if (r.status === 'top') return ['지금 계획으로 충분해요', kept(r) + ' 더 늘리지 않고 이어 가면 돼요.', ''];
+    return null;
+  }
+  // home 이면 올리거나 내릴 것이 있을 때만 보인다. 주간 계획 화면에는 늘 지금 상태가 보인다
+  function levelHtml(home) {
+    const r = level(), ask = r.status === 'up' || r.status === 'back', t = lvText(r);
+    if (!t || (home && (!ask || r.snooze || S.rest.includes(thisMon())))) return '';
+    let h = '<div class="card fixc lvc"><div class="row">' + ui.lic(r.status === 'hurt' ? 'aid' : r.status === 'back' ? 'refresh' : 'target', r.status === 'hurt' || r.status === 'back' ? 'pink' : 'green') + '<span class="grow"><b>' + esc(t[0]) + '</b><span class="xs muted">' + esc(t[1]) + '</span></span></div>';
+    if (ask && r.kind !== 'tier') h += '<div class="lv-l">' + lvRows(r, r.status === 'back') + '</div>';
+    else if (r.status === 'wait' && (S.lv || {}).up && S.lv.kind !== 'tier') h += '<div class="lv-l">' + lvRows(S.lv) + '</div>';
+    if (t[2]) h += '<p class="xs muted lv-p">' + esc(t[2]) + '</p>';
+    if (!home && r.weeks.length) h += '<div class="lv-w">' + r.weeks.map((w) => '<span class="' + (w.ok ? 'ok' : '') + '"><b class="num">' + w.pct + '%</b>' + ui.mmdd(w.monday) + ' 주</span>').join('') + '</div>';
+    if (ask) h += '<div class="btnrow"><button class="btn sm" data-act="' + (r.status === 'back' ? 'planlvback' : 'planlvup') + '">' + (r.status === 'back' ? '이전 계획으로' : '이 계획으로 바꾸기') + '</button><button class="btn gray sm fit" data-act="planlvkeep">지금 계획 유지</button></div>';
+    if (r.status === 'wait' && (S.lv || {}).up) h += '<div class="btnrow"><button class="btn gray sm" data-act="planlvback">이전 계획으로</button></div>';
+    if (r.status === 'hurt') h += '<div class="btnrow"><button class="btn gray sm" data-act="planlvheal">다 나았어요</button></div>';
+    return h + '</div>';
+  }
+  // 바꾼 것을 넣는다. 노션 표 계획은 표를 먼저 바꾸고(실패하면 앱도 그대로), 앱 계획은 폰에서 바꾼다
+  async function lvWrite(x, back) {
+    if (x.kind === 'tier') { S.prof = { ...S.prof, sets: back ? x.from : x.to }; await store.setSetting('profile', S.prof); ui.touch(); bump(); return; }
+    if (S.plan.src === 'goals') {
+      const g = await WM.api.goalStep(x.changes.map((c) => ({ n: c.gn, s: c.gs, prop: c.prop, from: back ? c.to : c.from, to: back ? c.from : c.to })));
+      S.goals = g.goals; await store.setSetting('goals', S.goals); fromGoals(g.plan); return;
+    }
+    const days = core.levelDays(S.plan.days, x.changes, back);
+    if (!days) throw new Error('그사이 계획이 바뀌었어요. 다시 확인해 주세요');
+    S.plan = { ...S.plan, src: S.plan.src === 'tpl' ? 'my' : S.plan.src, days }; stamp(); save();
+  }
+  async function lvAct(a) {
+    const r = level(), old = S.lv || {}, today = core.todayKST(), redrawAll = () => { if (S.sheet) ui.renderSheet(); ui.render(); };
+    if (a === 'planlvkeep') { await saveLv({ ...old, ack: today }); redrawAll(); ui.toast('지금 계획을 이어 가요. 2주 뒤에 다시 물어볼게요'); return; }
+    if (a === 'planlvheal') { await saveLv({ ...old, heal: today }); redrawAll(); ui.toast('다시 볼게요. 처음 며칠은 가볍게 해요'); return; }
+    const back = a === 'planlvback';
+    if (lvBusy || (back ? !old.up : r.status !== 'up')) return;
+    const x = back ? { kind: old.kind, changes: old.changes, from: old.from, to: old.to } : { kind: r.kind, changes: r.changes, from: r.from, to: r.to };
+    lvBusy = true;
+    try {
+      await lvWrite(x, back);
+      await saveLv({ n: Math.max(0, (old.n || 0) + (back ? -1 : 1)), at: today, up: !back, heal: old.heal || '', ...x });
+      redrawAll();
+      ui.toast(back ? '이전 계획으로 돌아왔어요' : '다음 계획부터 바뀌었어요. 2주 뒤에 다시 볼게요', 8000, { label: '되돌리기', fn: async () => {
+        try { await lvWrite(x, !back); await saveLv(old); redrawAll(); ui.toast('바꾸기 전으로 되돌렸어요'); } catch (e) { ui.toast('되돌리지 못했어요: ' + e.message); }
+      } });
+    } catch (e) { ui.toast('바꾸지 못했어요: ' + e.message); }
+    finally { lvBusy = false; }
+  }
+  // 월요일 알림에 붙이는 한 줄
+  function levelLine() { const r = level(); return r.snooze ? '' : r.status === 'up' ? lvText(r)[0] : ''; }
+
   // ---------- 홈: 큰 카드에 들어갈 말 ----------
   function heroInfo() {
     const v = view(), today = v.today, d = v.days.find((x) => x.date === today), trained = d.sets > 0 || d.cardio;
@@ -218,10 +293,11 @@
   }
   function pageHtml() {
     ensure();
-    const days = editDays(), wk = S.planWk[thisMon()] || {}, changed = Object.keys(wk.own || {}).length + Object.keys(wk.mv || {}).length + (wk.skip || []).length;
+    const lv = levelHtml(false), days = editDays(), wk = S.planWk[thisMon()] || {}, changed = Object.keys(wk.own || {}).length + Object.keys(wk.mv || {}).length + (wk.skip || []).length;
     let h = ui.pageHead('주간 계획');
     h += '<div class="card"><div class="seg2"><button class="' + (scope() === 'all' ? 'on' : '') + '" data-act="planscope" data-v="all">매주</button><button class="' + (scope() === 'wk' ? 'on' : '') + '" data-act="planscope" data-v="wk">이번 주만</button></div>';
     h += '<p class="xs muted" style="margin:12px 0 0">' + (scope() === 'wk' ? '이번 주에만 바뀌고, 다음 주에는 매주 계획으로 돌아가요.' : SRC[S.plan.src] + (S.plan.src === 'goals' ? ' 여기서 고치면 그때부터는 앱 계획을 써요.' : '')) + '</p></div>';
+    if (lv && scope() === 'all') h += '<div class="sec-title"><span>다음 단계</span></div>' + lv + '<div class="sec-title"><span>요일별 계획</span></div>';
     h += '<div class="list">' + core.WEEK.map((d) => {
       const x = days[d], n = x && x.k === 'lift' ? x.x.reduce((a, e) => a + e.s, 0) : 0;
       return '<button class="li" data-act="planedit" data-v="' + d + '"><span class="pw-d"><b>' + DN[d] + '</b></span><span class="grow">' + esc(core.dayTitle(x, ui.partDict())) + (x && x.opt ? ' <span class="xs muted">선택</span>' : '') + '<span class="sub">' + esc(!x ? '쉬는 날' : x.k === 'cardio' ? '유산소' : x.x.map((e) => e.n + ' ' + e.s).join(', ')) + '</span></span><span class="lv">' + (n ? '<span class="num">' + n + '세트</span>' : '') + ICON.right + '</span></button>';
@@ -281,6 +357,7 @@
   async function act(a, el, ds) {
     if (!a.startsWith('plan')) return false;
     const mon = thisMon(), id = +ds.id;
+    if (a.startsWith('planlv')) { await lvAct(a); return true; }
     if (a === 'planday') { S.planMon = ''; S.planOpen = ds.date; ui.render(); const t = root.document.getElementById('planWeek'); if (t && t.scrollIntoView) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
     if (a === 'planrow') { const cur = S.planOpen === ds.v || (S.planOpen === ds.v.slice(0, 10) && el.getAttribute('aria-expanded') === 'true'); S.planOpen = cur ? '' : ds.v; ui.render(); return true; }
     if (a === 'planwk') { S.planMon = core.addDays(S.planMon || mon, +ds.v); if (S.planMon === mon) S.planMon = ''; S.planOpen = S.planMon ? '' : core.todayKST(); ui.render(); return true; }
@@ -330,5 +407,5 @@
     return out;
   }
   function myValue() { const v = view(); return v.need ? '주 ' + v.need + '번, ' + v.p + '세트' : '없음'; }
-  WM.mods.plan = { act, load, ensure, view, fromGoals, detach, addPicked, stripHtml, fixHtml, heroInfo, weekHtml, notifDays, myValue, target, sheets: { plan: pageHtml, planday: dayHtml, planmove: moveHtml } };
+  WM.mods.plan = { act, load, ensure, view, fromGoals, detach, addPicked, stripHtml, fixHtml, heroInfo, weekHtml, levelHtml, levelLine, notifDays, myValue, target, sheets: { plan: pageHtml, planday: dayHtml, planmove: moveHtml } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

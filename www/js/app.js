@@ -431,6 +431,7 @@
     h += WM.mods.plan.stripHtml(today);
     h += noticesHtml(today);
     h += WM.mods.plan.fixHtml();
+    h += WM.mods.plan.levelHtml(true); // 계획을 잘 지킨 주가 쌓였을 때만
     if (!S.workouts.length) h += '<div class="card soft"><p class="small" style="margin:0">' + (S.syncing ? '지난 기록을 가져오는 중이에요.' : '아직 기록이 없어요. 아래 요일 계획대로 해 보고, 가운데 + 버튼으로 기록해 보세요. 기록하면 계획과 저절로 맞춰지고, 캐릭터도 자라요.') + '</p>' + (S.syncing ? '' : '<button class="btn sub sm" style="margin-top:12px" data-act="tab" data-v="my">캐릭터와 목표 고르기</button><label class="btn gray sm" role="button" style="margin-top:8px">다른 앱 기록 파일 가져오기 (CSV)<input type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" data-my="csv" hidden></label><p class="xs muted" style="margin:8px 0 0">Hevy, Strong 같은 앱을 쓰던 분은 내보낸 CSV 파일로 지난 기록을 한 번에 옮길 수 있어요.</p>') + '</div>';
     h += heroHtml(w, today);
     h += WM.mods.plan.weekHtml();

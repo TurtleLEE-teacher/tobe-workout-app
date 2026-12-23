@@ -294,6 +294,24 @@
       const rows = await queryAll(env, map.dbs.goals, {});
       return { goals: [...(await goalIndex(env, map, rows)).keys()], plan: planRows(map, rows) };
     }
+    // 다음 단계(0.10.0): 「이 계획으로 바꾸기」를 눌렀을 때만 목표 표의 무게나 세트를 한 단계 바꾼다. 표가 계획의 원본이라 헬스 코치도 같은 값을 읽는다
+    // changes: [{ n 이름, s 세션, prop: 'kg' | 's', from, to }]. 하나라도 표의 값이 앱이 본 값과 다르면 아무것도 바꾸지 않는다
+    async function stepGoals(env, map, changes) {
+      const g = map.props.goals, list = Array.isArray(changes) ? changes : [];
+      if (!map.dbs.goals || !list.length || list.length > 3) throw fail(400, '바꿀 목표를 1개에서 3개까지 보내 주세요');
+      const rows = await queryAll(env, map.dbs.goals, {}), todo = [];
+      for (const c of list) {
+        const prop = c && c.prop === 'kg' ? g.weight : c && c.prop === 's' ? g.sets : '', from = c && numOrNull(c.from), to = c && numOrNull(c.to);
+        const one = prop && from > 0 && to > 0 && from !== to && (c.prop === 'kg' ? Math.abs(to - from) <= 5.1 : Number.isInteger(to) && Math.abs(to - from) === 1 && to <= 6);
+        if (!one) throw fail(400, '한 번에 한 단계만 바꿀 수 있어요');
+        const row = rows.find((p) => readProp((p.properties || {})[g.title]) === c.n && readProp((p.properties || {})[g.session]) === c.s);
+        if (!row) throw fail(404, '노션 목표 표에 ' + String(c.n).slice(0, 40) + ' 줄이 없어요');
+        if (Math.abs((numOrNull(readProp(row.properties[prop])) || 0) - from) > 0.05) throw fail(409, '노션 목표 표가 그사이 바뀌었어요. 노션과 맞춘 뒤 다시 눌러 주세요');
+        todo.push([row.id, { [prop]: { number: to }, ...(g.date ? { [g.date]: { date: { start: core.todayKST() } } } : {}) }]);
+      }
+      for (const [id, properties] of todo) await notion(env, 'PATCH', '/pages/' + id, { properties });
+      return goalInfo(env, map);
+    }
     // 같은 날 행이 둘 이상이면 하나로 합친다(헬스장 + 풋살, 완료 + 휴식). 폰은 하루 1개만 두기 때문이다
     async function records(env, map, from, to) {
       const rows = await queryAll(env, map.dbs.workouts, dayFilter(map, from, to));
@@ -307,7 +325,7 @@
     }
     async function restore(env, ids) { for (const id of ids || []) await notion(env, 'PATCH', '/pages/' + id, { archived: false }); }
 
-    return { queryAll, rowToRecord, goals, goalInfo, records, save: handleSave, remove, restore };
+    return { queryAll, rowToRecord, goals, goalInfo, stepGoals, records, save: handleSave, remove, restore };
   }
 
   // ---------- 사용자 표 알아보기 (노션 템플릿 「운동 기록」 기준) ----------

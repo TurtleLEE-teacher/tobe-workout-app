@@ -31,8 +31,9 @@
     if (!mon) return null;
     const wk = core.addDays(mon, -7), prev = ui.weekOf(core.addDays(mon, -14));
     const r = core.weekReport(S.workouts, wk, ui.scoreOpt(), prev && prev.days > 0 && !prev.rest ? prev.total : null);
+    const lv = WM.mods.plan && WM.mods.plan.levelLine ? WM.mods.plan.levelLine() : '';
     if (!r.n) return { title: '지난주는 운동 기록이 없어요', body: '이번 주 첫 세트로 다시 시작해 봐요' };
-    return { title: '지난주 ' + r.total + '점, 운동 ' + r.days + '일' + (r.delta ? ' (' + (r.delta > 0 ? '+' : '') + r.delta + '점)' : ''), body: r.line + '. 이번 주 한 가지: ' + r.todo };
+    return { title: '지난주 ' + r.total + '점, 운동 ' + r.days + '일' + (r.delta ? ' (' + (r.delta > 0 ? '+' : '') + r.delta + '점)' : ''), body: r.line + '. ' + (lv ? '다음 단계: ' + lv : '이번 주 한 가지: ' + r.todo) };
   }
   function ctx() {
     const today = core.todayKST(), now = core.nowKST().time;

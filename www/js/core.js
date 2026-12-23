@@ -1693,12 +1693,115 @@
     for (const r of (rows || []).slice().sort((a, b) => (a.s === b.s ? (a.o || 0) - (b.o || 0) : a.s < b.s ? -1 : 1))) for (const d of r.d || []) {
       const opt = !!r.opt || (r.optd || []).includes(d);
       if (r.k === 'cardio') { days[d] = { ...(days[d] || {}), k: 'cardio', t: r.s, fut: /풋살|축구/.test(r.s), opt, x: [] }; continue; }
-      const name = nameOf ? nameOf(r.n) : r.n, e = { n: name, p: partOf(name, userDict), s: r.st || 3, r: r.r || null, kg: r.kg || null, lo: r.lo || null, hi: r.hi || null };
+      const name = nameOf ? nameOf(r.n) : r.n, e = { n: name, p: partOf(name, userDict), s: r.st || 3, r: r.r || null, kg: r.kg || null, lo: r.lo || null, hi: r.hi || null, gn: r.n, gs: r.s }; // gn, gs: 표의 이름과 세션(다음 단계에서 그 줄을 찾는다)
       if (r.k === 'alt') { const o = days[d] || (days[d] = { k: 'cardio', t: r.s, opt: true, x: [] }); o.alt = (o.alt || []).concat(e); continue; }
       const o = days[d] && days[d].k === 'lift' ? days[d] : (days[d] = { k: 'lift', opt, x: [] });
       o.x.push(e);
     }
     return Object.keys(days).length ? { v: 1, src: 'goals', at: mondayOf(today), days } : null;
+  }
+
+  // ---------- 15. 다음 단계 제안 (0.10.0, 2026-12-23 디렉터 「루틴 성과가 좋으면 점진적으로 목표를 올리도록 주기적으로 코칭과 함께 제안」) ----------
+  // 끝난 주만 본다(쉼 주는 뺀다). 최근 4주 가운데 75% 넘는 주에서 계획 세트를 80% 넘게 했고 지난주도 지켰을 때만 제안한다. 누르기 전에는 아무것도 바꾸지 않는다
+  //   한 번에 한 가지만 올린다
+  //   1) 무게: 노션 목표 표를 쓰는 계획만. 마지막으로 한 날 계획 무게로 모든 세트의 횟수를 채운 종목을 한 단계(최대 3종목). 앱 계획의 무게는 실적으로 이미 저절로 오른다
+  //   2) 세트: 목표 세트에 못 미치게 짜 둔 부위에 1세트. 다 찼으면 다음 목표(6, 10, 14)까지 1세트씩. 노션 표 계획은 지금 목표까지만
+  //   3) 목표: 모든 목표 부위의 계획이 다음 목표에 닿으면 리포트 목표 세트를 올린다
+  //   바꾼 주가 지나고 2주를 더 본 뒤에야 다시 제안한다. 바꾼 뒤 2주 내리 60% 아래면 이전으로 돌아가자고 한다
+  //   올리지 않는 때: 최근 4주 기록에 다친 이야기가 있을 때, 부상 모드인 부위, 체중이 주 0.4% 넘게 빠지는 동안의 세트(감량 중에는 세트를 더 해도 근육을 더 지키지 않는다: Roth 2022)
+  const LEVEL_RULE = { weeks: 4, minWeeks: 2, pass: 0.8, share: 0.75, fail: 0.6, hurtDays: 28, exMax: 5, dayMax: 16, partDay: 11, maxKg: 3, cut: 0.4, near: 0.5 };
+  const SETS_TIER = [6, 10, 14];
+  const HURT_RE = /골절|부상|통증|염좌|접질|삐었|삐끗|다쳤|다침|깁스|수술/;
+  const HURT_NOT = /(통증|부상)\s*(은|는|이|도)?\s*(전혀\s*)?(없|안\s|예방|방지)/g;
+  const isHurtNote = (t) => HURT_RE.test(String(t || '').replace(HURT_NOT, ''));
+  // 무게 한 단계. 파운드 머신은 핀(5lb), 스쿼트는 5kg, 덤벨은 2kg, 나머지는 2.5kg
+  function stepKg(name, kg, unit) {
+    if (unit === 'lb') return fromLb(Math.round(toLb(kg) / 5) * 5 + 5);
+    return round1(kg + (/스쿼트|squat/i.test(name) ? 5 : /덤벨|dumbbell/i.test(name) ? 2 : 2.5));
+  }
+  const levelNeed = (n) => Math.max(LEVEL_RULE.minWeeks, Math.ceil(n * LEVEL_RULE.share));
+  // o: { plan, planWk, workouts, today, prof:{parts, sets}, rest:[쉼 주 월요일], injuries, userDict, unitOf(이름), weights:[{date, kg}], log }
+  // log(저장해 두는 것): { n 오른 횟수, at 마지막으로 바꾼 날, up 올린 것인가, ack 「지금 계획 유지」를 누른 날, heal 「다 나았어요」를 누른 날, kind, changes }
+  // status: none 계획 없음, hurt 다친 기록, wait 적응 기간, nolog 주가 모자람, almost 조금 더, up 제안, back 되돌리기 제안, hold 올릴 종목이 아직 없음, cut 체중이 빠지는 중, top 충분함
+  function levelCheck(o) {
+    const R = LEVEL_RULE, L = o.log || {}, today = o.today, plan = o.plan, thisMon = mondayOf(today), dict = o.userDict, unitOfName = o.unitOf || (() => 'kg');
+    const ws = (o.workouts || []).filter((w) => w && w.date && w.date <= today), rest = o.rest || [];
+    const out = { status: 'none', kind: '', weeks: [], n: 0, good: 0, need: R.minWeeks, left: 0, changes: [], snooze: !!(L.ack && daysBetween(L.ack, today) < 14), fixed: !!plan && plan.src === 'goals' };
+    const lifts = Object.entries((plan && plan.days) || {}).filter(([, d]) => d && d.k === 'lift' && (d.x || []).length);
+    if (!lifts.length) return out;
+    const since = L.at ? addDays(mondayOf(L.at), 7) : '', firstDay = (ws.find((w) => hasLift(w)) || {}).date || '';
+    for (let i = 1, m = addDays(thisMon, -7); i <= 12 && out.weeks.length < R.weeks; i++, m = addDays(m, -7)) {
+      if (!firstDay || addDays(m, 6) < firstDay || (since && m < since)) break;
+      if (rest.includes(m)) continue;
+      const v = planWeek(plan, (o.planWk || {})[m], ws, m, today, { userDict: dict, injuries: o.injuries });
+      if (v.p) out.weeks.unshift({ monday: m, p: v.p, d: v.d, pct: Math.round(Math.min(1, v.rate) * 100), ok: v.rate >= R.pass });
+    }
+    const W = out.weeks; out.n = W.length; out.good = W.filter((w) => w.ok).length; out.need = levelNeed(W.length);
+    const hurt = ws.slice().reverse().find((w) => daysBetween(w.date, today) <= R.hurtDays && (!L.heal || w.date > L.heal) && isHurtNote(w.note));
+    if (hurt) { out.status = 'hurt'; out.date = hurt.date; out.until = addDays(hurt.date, R.hurtDays + 1); return out; }
+    const lastOf = (name, after) => { const k = exKey(name), r = []; for (let i = ws.length - 1; i >= 0 && r.length < 2; i--) { if (after && ws[i].date <= after) break; const x = (ws[i].exercises || []).filter((e) => exKey(e.name) === k).flatMap((e) => e.sets || []).filter((s) => repsOf(s) > 0 && !(s && s.type === 'w')); if (x.length) r.push({ date: ws[i].date, sets: x }); } return r; };
+    const hits = (sets, kg, reps) => sets.filter((s) => kgOf(s) >= kg - R.near && repsOf(s) >= reps).length;
+    if (since) {
+      const until = addDays(since, 14);
+      // 올린 무게가 버거운가: 바꾼 뒤 두 번을 했는데 한 세트도 하한 횟수에 못 닿았다
+      const heavy = L.up && L.kind === 'kg' && (L.changes || []).some((c) => { const r = lastOf(c.n, L.at); return r.length === 2 && r.every((x) => !hits(x.sets, c.to, c.lo || 1)); });
+      const low = L.up && W.length >= 2 && W.slice(-2).every((w) => w.pct < R.fail * 100);
+      if (heavy || low) { out.status = 'back'; out.why = heavy ? 'heavy' : 'low'; out.kind = L.kind; out.changes = L.changes || []; return out; }
+      if (today < until) { out.status = 'wait'; out.until = until; out.left = daysBetween(today, until); return out; }
+    }
+    if (out.n < R.minWeeks) { out.status = 'nolog'; out.left = R.minWeeks - out.n; return out; }
+    if (out.good < out.need || !W[W.length - 1].ok) {
+      const sim = W.map((w) => w.ok); out.status = 'almost';
+      for (let k = 1; k <= R.weeks && !out.left; k++) { sim.push(true); const s = sim.slice(-R.weeks); if (s.filter(Boolean).length >= levelNeed(s.length)) out.left = k; }
+      return out;
+    }
+    const hurtPart = new Set((o.injuries || []).filter((x) => x && (!x.from || x.from <= today) && (!x.to || x.to >= today)).map((x) => x.part));
+    const items = lifts.flatMap(([d, x]) => x.x.map((e) => ({ e, day: +d, opt: !!x.opt, g: p6(e.p || partOf(e.n, dict)), t: sum(x.x, (y) => +y.s || 0) }))).filter((q) => !hurtPart.has(q.g));
+    const change = (q, prop, from, to) => ({ prop, day: q.day, n: q.e.n, gn: q.e.gn || '', gs: q.e.gs || '', from, to, r: q.e.r || null, lo: q.e.lo || null, s: q.e.s, g: q.g });
+    // 1) 무게
+    if (out.fixed) {
+      const kg = [];
+      for (const q of items.sort((a, b) => a.opt - b.opt || WEEK.indexOf(a.day) - WEEK.indexOf(b.day))) {
+        if (!(q.e.kg > 0) || !(q.e.r > 0)) continue;
+        const last = lastOf(q.e.n)[0];
+        if (!last || daysBetween(last.date, today) > R.hurtDays) continue;
+        const h = hits(last.sets, q.e.kg, q.e.r);
+        if (h >= q.e.s) kg.push(change(q, 'kg', q.e.kg, stepKg(q.e.n, q.e.kg, unitOfName(q.e.n))));
+        else if (!out.close || h / q.e.s > out.close.h / out.close.s) out.close = { n: q.e.n, h, s: q.e.s, r: q.e.r, kg: q.e.kg };
+      }
+      if (kg.length) { out.status = 'up'; out.kind = 'kg'; out.changes = kg.slice(0, R.maxKg); return out; }
+    }
+    // 2) 세트. 체중이 빠지는 동안은 늘리지 않는다
+    const bw = (o.weights || []).filter((x) => x && x.kg > 0 && x.date <= today && daysBetween(x.date, today) <= 28).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const span = bw.length > 1 ? daysBetween(bw[0].date, bw[bw.length - 1].date) : 0;
+    const cut = span >= 14 && ((bw[0].kg - bw[bw.length - 1].kg) / bw[0].kg) * 100 / (span / 7) > R.cut;
+    const prof = o.prof || {}, goal = +prof.sets || SCORE_GOAL.sets, parts = (prof.parts && prof.parts.length ? prof.parts : SCORE_GOAL.parts).filter((p) => !hurtPart.has(p));
+    const pp = {}; for (const q of items) pp[q.g] = (pp[q.g] || 0) + (+q.e.s || 0);
+    const short = (to) => parts.filter((p) => pp[p] > 0 && pp[p] < to).sort((a, b) => pp[a] - pp[b]);
+    let to = goal, lag = short(goal);
+    if (!lag.length && !out.fixed) { to = SETS_TIER.find((t) => t > goal) || 0; lag = to ? short(to) : []; }
+    if (cut && (lag.length || to > goal)) { out.status = 'cut'; return out; }
+    for (const p of lag) {
+      const c = items.filter((q) => q.g === p && !q.opt && q.e.s < R.exMax && q.t < R.dayMax && sum(items.filter((y) => y.day === q.day && y.g === p), (y) => y.e.s) < R.partDay).sort((a, b) => a.e.s - b.e.s || a.t - b.t)[0];
+      if (!c) continue;
+      out.status = 'up'; out.kind = 'sets'; out.part = p; out.from = pp[p]; out.to = pp[p] + 1; out.goal = goal; out.goalTo = to;
+      out.changes = [change(c, 's', c.e.s, c.e.s + 1)];
+      return out;
+    }
+    // 3) 목표
+    if (!lag.length && to > goal && parts.length && parts.every((p) => pp[p] >= to)) { out.status = 'up'; out.kind = 'tier'; out.from = goal; out.to = to; return out; }
+    out.status = out.close ? 'hold' : 'top';
+    return out;
+  }
+  // 바꾼 것을 요일 계획에 넣는다. back 이면 되돌린다. 그사이 직접 고친 종목은 건드리지 않고, 바꿀 것이 없으면 null
+  function levelDays(days, changes, back) {
+    const out = JSON.parse(JSON.stringify(days || {})); let n = 0;
+    for (const c of changes || []) {
+      const e = ((out[c.day] || {}).x || []).find((x) => exKey(x.n) === exKey(c.n)), k = c.prop === 'kg' ? 'kg' : 's';
+      if (!e || Math.abs((+e[k] || 0) - (back ? c.to : c.from)) > 0.05) continue;
+      e[k] = back ? c.from : c.to; n++;
+    }
+    return n ? out : null;
   }
 
   // ---------- 노션 기록 행에서 주 단위 풋살 횟수 ----------
@@ -1708,7 +1811,7 @@
   }
 
   return {
-    VERSION: '0.9.2', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.10.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, photoCuts, photoDay, STILL_BIKE,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
@@ -1719,5 +1822,6 @@
     SIX, LV_CUT, SCORE_GOAL, six, exKey, hasLift, isActiveDay, bests, weekScore100, level100, scoreHistory, needThisWeek, prTimeline, e1rmSeries, topLifts, freqLifts,
     daysBetween, dowNum, noteView, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
     WEEK, p6, dayTitle, planDays, planWeek, planMoves, planBest, planTarget, planPropose, planFromGoals,
+    LEVEL_RULE, SETS_TIER, isHurtNote, stepKg, levelCheck, levelDays,
   };
 });
