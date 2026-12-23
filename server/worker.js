@@ -188,6 +188,11 @@ async function handleApi(request, env, url) {
     if (path === '/api/goals' && request.method === 'GET') {
       return json({ ok: true, ...(await nt.goalInfo(env, getMap(env))) }); // goals: 이름 목록, plan: 요일 계획 줄(표에 요일이 있을 때)
     }
+    if (path === '/api/goals/step' && request.method === 'POST') {
+      let body;
+      try { body = await request.json(); } catch (e) { throw new HttpError(400, '몸통이 JSON 이 아니에요'); }
+      return json({ ok: true, ...(await nt.stepGoals(env, getMap(env), body && body.changes)) }); // 다음 단계: 목표 표의 무게나 세트를 한 단계
+    }
     if (path === '/api/records' && request.method === 'GET') {
       const map = getMap(env);
       const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
