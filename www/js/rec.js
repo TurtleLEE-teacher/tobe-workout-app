@@ -465,7 +465,7 @@
   function replaceDay(old, w) {
     const lift = w.exercises.length ? w.exercises : old.exercises || [];
     const run = w.exercises.length && !w.exercises.some((e) => core.isCardioExercise(e.name, e.sets)) ? (old.exercises || []).filter((e) => core.isCardioExercise(e.name, e.sets)) : [];
-    return { ...w, exercises: lift.concat(run), cardio: w.cardio || old.cardio || null, futsal: !!(w.futsal || old.futsal), note: w.note || old.note || '', time: w.time || old.time || '', hevyUrl: w.hevyUrl || old.hevyUrl || '' };
+    return { ...w, seen: old.seen || '', exercises: lift.concat(run), cardio: w.cardio || old.cardio || null, futsal: !!(w.futsal || old.futsal), note: w.note || old.note || '', time: w.time || old.time || '', hevyUrl: w.hevyUrl || old.hevyUrl || '' };
   }
   function pendingCount() { let n = 0; for (const e of S.rec.exs) for (const s of e.sets) if (!s.done && hasValue(s)) n++; return n; }
   async function finish(force) {

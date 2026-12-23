@@ -802,6 +802,33 @@
     if (c.steps) bits.push('걸음 ' + fmtInt(c.steps) + '보');
     return bits.join(', ');
   }
+  // 그날 한 유산소를 하나씩(0.11.0, 홈과 요일 줄). 이름을 모르면 「유산소」, 풋살 날의 시간과 거리는 풋살 것이다
+  function cardioItems(w) {
+    const out = [];
+    if (!w) return out;
+    const add = (name, min, km, steps) => {
+      const t = [];
+      if (min > 0) t.push((min < 10 ? round1(min) : Math.round(min)) + '분');
+      if (km > 0) t.push(round2(km) + 'km');
+      if (steps > 0 && !(min > 0) && !(km > 0)) t.push('걸음 ' + fmtInt(steps) + '보');
+      out.push({ name, min: round2(min || 0), km: round3(km || 0), text: t.join(', ') });
+    };
+    for (const [name, sets] of mergeByName(w.exercises, true)) {
+      if (!isCardioExercise(name, sets)) continue;
+      add(name === '유산소 기구' ? '유산소' : name, sets.reduce((a, s) => a + (+s.sec || 0) / 60, 0), sets.reduce((a, s) => a + (+s.km || 0), 0), 0);
+    }
+    const c = w.cardio || {}, min = (+c.min || 0) + (+c.sec || 0) / 60, any = min > 0 || +c.km > 0 || +c.steps > 0;
+    if (w.futsal || any) add(w.futsal ? '풋살' : '유산소', min, +c.km || 0, +c.steps || 0);
+    return out;
+  }
+  // 세부 기록의 유산소 종목 줄(「• 스피닝 (실내 자전거): 20분, 2.52km」)을 읽는다. 이름 없는 「유산소: …」, 풋살 줄은 합계라 읽지 않는다
+  const CARDIO_LINE = /^[•\-]?\s*([^:]{1,40}?)\s*:\s*(?:([\d.]+)\s*분)?(?:\s*,\s*)?(?:([\d.]+)\s*km)?\s*$/i;
+  function cardioLine(line) {
+    const m = String(line || '').trim().match(CARDIO_LINE);
+    if (!m || (!(+m[2] > 0) && !(+m[3] > 0)) || /^(유산소|풋살|축구|메모)$/.test(m[1]) || !CARDIO_NAME.test(m[1])) return null;
+    return { name: m[1], sec: +m[2] > 0 ? Math.round(+m[2] * 60) : null, km: +m[3] > 0 ? +m[3] : null };
+  }
+  const cardioFromDetail = (detail) => String(detail || '').split(/\n+/).map(cardioLine).filter(Boolean);
   function detailText(day) {
     const out = [];
     const note = String((day && day.note) || '').replace(/[|•]/g, ' ').trim();
@@ -996,8 +1023,9 @@
   // 앱이 쓴 글이면 ◦ 줄(메모)만, 근력 날은 종목 줄과 원본 링크를 빼고, 유산소, 풋살 날은 글을 그대로 둔다.
   // 기록 규칙 설명(디렉터 명시, 규칙에 따라 비움 같은 말)은 뺀다.
   function noteFromDetail(detail, hasSets) {
-    const lines = String(detail || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    let lines = String(detail || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
     if (!lines.length) return '';
+    lines = lines.filter((l) => !cardioLine(l)); // 유산소 종목 줄은 종목으로 들어온다
     const clean = (l) => l.replace(/^[•\-]\s*/, '')
       .replace(/\s*\((디렉터|추정 아님)[^)]*\)/g, '')
       .replace(/[\s,/]*(메인\s*1?\s*)?중량[^.]*규칙에 따라 비움\.?/g, '')
@@ -1804,6 +1832,32 @@
     return n ? out : null;
   }
 
+  // ---------- AI 답이 오는 동안 어디까지 읽었나 (0.11.0) ----------
+  // 도중까지 온 JSON 글에서 본 것만 센다. s: see(사진 글자 읽는 중), fill(종목 나누는 중). lines, last: 읽은 줄 수와 마지막 줄, names: 나눈 종목
+  function peekAi(json, photo) {
+    const src = String(json || ''), out = { s: photo ? 'see' : 'fill', lines: 0, last: '', names: [] };
+    const str = (i) => { // 따옴표 다음부터 글자 하나씩. 안 닫혔으면 거기까지
+      let j = i, v = '';
+      for (; j < src.length; j++) {
+        if (src[j] === '\\') { const n = src[j + 1]; if (n === undefined) break; v += n === 'n' ? '\n' : n === 'u' ? '?' : n === 't' || n === 'r' ? ' ' : n; j += n === 'u' ? 5 : 1; } else if (src[j] === '"') return { v, end: j, done: true };
+        else v += src[j];
+      }
+      return { v, end: j, done: false };
+    };
+    const m = src.match(/"seen"\s*:\s*"/);
+    let rest = src;
+    if (m) {
+      const r = str(m.index + m[0].length), ls = r.v.split('\n').map((x) => x.trim());
+      const full = (r.done ? ls : ls.slice(0, -1)).filter(Boolean); // 아직 쓰는 중인 줄은 세지 않는다
+      out.lines = full.length; out.last = (full[full.length - 1] || '').slice(0, 40);
+      if (r.done) out.s = 'fill';
+      rest = r.done ? src.slice(r.end) : '';
+    } else if (photo) rest = '';
+    const re = /"name"\s*:\s*"/g; let k;
+    while ((k = re.exec(rest))) { const i = src.length - rest.length + k.index + k[0].length, r = str(i); if (r.done && r.v) out.names.push(r.v.slice(0, 40)); }
+    return out;
+  }
+
   // ---------- 노션 기록 행에서 주 단위 풋살 횟수 ----------
   function weekFutsal(workouts, monday) {
     const sunday = addDays(monday, 6);
@@ -1811,11 +1865,11 @@
   }
 
   return {
-    VERSION: '0.10.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.11.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
-    parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, photoCuts, photoDay, STILL_BIKE,
+    parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, peekAi, photoCuts, photoDay, STILL_BIKE,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
-    partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf,
+    partOf, workSets, weekGauge, volumePreserve, pickMains, detailText, toDayRecord, cardioOf, cardioItems, cardioLine, cardioFromDetail,
     matchGoal, canonicalName, nz, eqTag,
     e1rm, weekBest, buildWeeks, weekScores, weekFutsal, isCardioExercise, mergeByName, learnAliases,
     THRESHOLDS, KEY3,

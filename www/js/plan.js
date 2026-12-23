@@ -240,6 +240,8 @@
     let h = '<div class="pw-b">';
     if (s.k === 'lift') h += s.x.map((e) => itemHtml(e, s)).join('');
     else h += '<div class="small muted">' + (s.st === 'good' ? '기록에 ' + esc(s.byAlt ? '맨몸 운동' : s.t) + core.josa(s.byAlt ? '운동' : s.t, '이', '가') + ' 있어요.' : esc(s.t) + core.josa(s.t, '을', '를') + ' 기록하면 저절로 채워져요.') + (s.alt && s.st !== 'good' ? '<br>못 가면: ' + esc(s.alt.map((e) => e.n + ' ' + e.s + '세트').join(', ')) : '') + '</div>';
+    const runs = d.cardio && d.ses[0] === s ? runsOf(d.date) : [];
+    if (runs.length) h += '<div class="small pw-note"><b>이날 유산소</b> <span class="muted num">' + esc(runs.map((x) => x.name + (x.text ? ' ' + x.text : '')).join(', ')) + '</span></div>';
     if (s.opt) h += '<div class="xs muted pw-note">선택이에요. 안 해도 밀린 것으로 세지 않아요.</div>';
     if (d.extra && d.ses[0] === s) h += '<div class="xs muted pw-note">계획보다 ' + d.extra + '세트 더 했어요.</div>';
     const b = [];
@@ -252,14 +254,18 @@
     if (!d.rec && (cur || fut) && s.at >= v.today) b.push('<button class="btn gray sm fit" data-act="planedit" data-v="' + s.id + '">고치기</button>');
     return h + (b.length ? '<div class="btnrow">' + b.join('') + '</div>' : '') + '</div>';
   }
+  // 그날 한 유산소(0.11.0). 줄에는 짧게(괄호 뺀 이름), 펼치면 시간과 거리까지
+  const runsOf = (date) => core.cardioItems(S.workouts.find((x) => x.date === date));
+  const runName = (n) => n.replace(/\s*\([^)]*\)/g, '');
   function rowHtml(d, s, i, v, maxP) {
     const id = d.date + ':' + (s ? s.id : 'x'), open = S.planOpen === id || (S.planOpen === d.date && !i);
     const head = i ? '<span class="pw-d"></span>' : '<span class="pw-d' + (d.date === v.today ? ' now' : '') + '"><b>' + DN[d.dow] + '</b><span class="num">' + (+d.date.slice(8, 10)) + '</span></span>';
+    const runs = d.cardio ? runsOf(d.date) : [];
     if (!s) {
-      const did = d.sets || d.cardio, away = v.ses.find((x) => x.id === d.dow && x.at !== d.date); // 다른 날로 옮긴 계획은 원래 자리에 흔적을 남긴다
-      return '<div class="pw-r s-' + (did ? 'free' : 'rest') + '"><button class="pw-h" ' + (did ? 'data-act="gocal"' : 'data-act="planedit" data-v="' + d.dow + '"') + ' data-date="' + d.date + '">' + head + '<span class="grow pw-m"><span class="pw-t">' + (did ? '계획에 없던 운동' : away ? esc(away.t) + '<span class="pw-s">' + DN[core.dowNum(away.at)] + '요일로 옮겼어요</span>' : '쉼') + '</span></span><span class="pw-n num">' + (d.sets ? '<b>' + d.sets + '</b>세트' : d.cardio ? '유산소' : '') + '</span></button></div>';
+      const did = d.sets || d.cardio, only = !d.sets && runs.length, away = v.ses.find((x) => x.id === d.dow && x.at !== d.date); // 다른 날로 옮긴 계획은 원래 자리에 흔적을 남긴다
+      return '<div class="pw-r s-' + (did ? 'free' : 'rest') + '"><button class="pw-h" ' + (did ? 'data-act="gocal"' : 'data-act="planedit" data-v="' + d.dow + '"') + ' data-date="' + d.date + '">' + head + '<span class="grow pw-m"><span class="pw-t">' + (only ? esc(runName(runs[0].name)) + '<span class="pw-s">' + esc(runs[0].text) + '</span>' : did ? '계획에 없던 운동' + (runs.length ? '<i>유산소</i>' : '') : away ? esc(away.t) + '<span class="pw-s">' + DN[core.dowNum(away.at)] + '요일로 옮겼어요</span>' : '쉼') + '</span></span><span class="pw-n num">' + (d.sets ? '<b>' + d.sets + '</b>세트' : d.cardio ? (only && runs[0].name === '유산소' ? '했어요' : '유산소') : '') + '</span></button></div>';
     }
-    const st = s.st, tag = (s.opt ? '<i>선택</i>' : '') + (s.moved ? '<i>옮김</i>' : '');
+    const st = s.st, tag = (s.opt ? '<i>선택</i>' : '') + (s.moved ? '<i>옮김</i>' : '') + (runs.length && !i && s.k === 'lift' ? '<i>유산소</i>' : '');
     const w = s.k === 'lift' ? Math.max(24, Math.round((s.p / maxP) * 100)) : 24, f = Math.round(Math.min(1, s.pct) * 100);
     return '<div class="pw-r s-' + st + (open ? ' open' : '') + '"><button class="pw-h" data-act="planrow" data-v="' + id + '" aria-expanded="' + open + '">' + head +
       '<span class="grow pw-m"><span class="pw-t">' + esc(s.t) + tag + '<span class="pw-s">' + esc(stText(s)) + '</span></span><span class="pw-bar" style="width:' + w + '%"><i data-m="grow" data-m-key="home:pw:' + d.date + s.id + '" data-m-d="' + d.dow * 40 + '" style="width:' + f + '%"></i></span></span>' +

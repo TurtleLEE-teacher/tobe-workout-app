@@ -123,6 +123,7 @@
     S.hide = await store.getSetting('hide', {});
     S.shareHide = await store.getSetting('shareHide', false);
     S.lastSync = await store.getSetting('lastSync', 0);
+    S.aiMs = await store.getSetting('aiMs', {});
     await loadLink();
     await moveNames();
     await linkGoals();
@@ -356,9 +357,17 @@
       return '<button class="pt' + cls + '" data-act="homepart" data-v="' + p + '"><span class="pt-n">' + p + '</span><span class="pt-v num"><b data-m="count" data-m-key="home:pt:' + p + '" data-m-v="' + v + '" data-m-d="' + i * 60 + '">' + v + '</b>' + (goal ? ' / ' + goal : '') + '</span><span class="pt-bar"><i data-m="grow" data-m-key="home:ptb:' + p + '" data-m-d="' + i * 60 + '" style="width:' + pct + '%"></i></span><span class="pt-s">' + sub + '</span></button>';
     }).join('');
     let h = '<div class="sec-title"><span>이번 주 부위</span></div>';
-    h += '<div class="ptiles" data-m-scope>' + tiles + '</div>';
+    h += '<div class="ptiles" data-m-scope>' + tiles + cardioTile(w.monday) + '</div>';
     h += '<p class="xs muted pnote">뒤 숫자는 이번 주에 꼭 할 세트예요. ' + (inj.length ? esc(inj.join(', ')) + core.josa(inj[inj.length - 1], '은', '는') + ' 부상 모드라 뺐어요. ' : '') + '타일을 누르면 그 부위 종목을 골라 바로 기록해요.</p>';
     return h;
+  }
+  // 부위 타일 아래 넓은 타일: 이번 주에 한 유산소와 풋살(0.11.0). 누르면 마지막 날 기록으로 간다
+  function cardioTile(mon) {
+    const end = core.addDays(mon, 6), days = S.workouts.filter((x) => x.date >= mon && x.date <= end).map((x) => ({ d: x.date, it: core.cardioItems(x) })).filter((x) => x.it.length);
+    if (!days.length) return '<button class="pt ct nop" data-act="tab" data-v="rec"><span class="pt-n">유산소, 풋살</span><span class="pt-s">이번 주 기록이 없어요</span></button>';
+    const all = days.flatMap((x) => x.it), min = all.reduce((a, x) => a + x.min, 0), km = core.round2(all.reduce((a, x) => a + x.km, 0)), last = days[days.length - 1];
+    const v = [min ? Math.round(min) + '분' : '', km ? km + 'km' : ''].filter(Boolean).join(', ');
+    return '<button class="pt ct full" data-act="gocal" data-date="' + esc(last.d) + '"><span class="pt-n">유산소, 풋살</span><span class="pt-v num"><b>' + days.length + '번</b>' + (v ? ' ' + v : '') + '</span><span class="pt-s">' + esc(days.slice(-3).map((x) => dowOf(x.d) + ' ' + x.it.map((y) => y.name.replace(/\s*\([^)]*\)/g, '')).join(', ')).join(', ')) + '</span></button>';
   }
   // 루틴, 자주 하는 종목 칩(식단멱살 「자주 먹는 음식」 자리). 누르면 기록 화면에 바로 들어간다
   function quickHtml(today) {
@@ -381,6 +390,7 @@
     if (failed.length) out.push(noticeLine('data-act="flush"', 'refresh', '노션에 못 보낸 기록 ' + failed.length + '건', '누르면 다시 보내요'));
     for (const d of diffs) out.push(noticeLine('data-act="opendiff" data-date="' + esc(d.date) + '"', 'notion', mdLabel(d.date) + ' 기록이 노션과 달라요', '누르면 대조해요'));
     if (S.configured && S.phoneOnly && !hidden('phoneonly')) out.push(noticeLine('data-act="myopen" data-v="mynotion"', 'notion', '노션에 없는 폰 기록 ' + S.phoneOnly + '일', '누르면 노션으로 보낼 수 있어요', 'phoneonly'));
+    if (S.paste.busy) out.push(noticeLine('data-act="tab" data-v="rec"', S.paste.busy === 'photo' ? 'image' : 'pen', (S.paste.busy === 'photo' ? '사진을' : '글을') + ' 읽고 있어요', '다 읽으면 알려 드려요. 누르면 어디까지 읽었는지 보여요'));
     if (S.rec && S.rec.exs && S.rec.exs.length) out.push(noticeLine('data-act="tab" data-v="rec"', 'pen', '기록하던 운동이 있어요', S.rec.exs.length + '종목. 누르면 이어서 기록해요'));
     // 월~수: 지난주 성적표(열어 보면 사라진다)
     const thisMon = core.mondayOf(today), lastMon = core.addDays(thisMon, -7);
@@ -402,7 +412,7 @@
     return '<div class="list"><button class="li" data-act="bodyopen">' + lic('scale', 'purple') + '<span class="grow">체중<span class="sub">' + (w ? esc(mdLabel(w.date)) + ' 기록' + (w.muscle ? ', 골격근 ' + core.fmtKg(w.muscle) + 'kg' : '') : '기록하면 리포트에 추이가 보여요') + '</span></span><span class="lv">' + (w ? '<b class="num wv">' + core.fmtKg(w.kg) + 'kg</b>' : '') + ICON.right + '</span></button></div>';
   }
   function recentHtml() {
-    const list = S.workouts.filter(isLiftDay).slice(-3).reverse();
+    const list = S.workouts.filter((w) => dayKind(w)).slice(-4).reverse(); // 유산소, 풋살만 한 날도 넣는다(0.11.0)
     if (!list.length) return '';
     let h = '<div class="sec-title"><span>최근 운동</span><button class="link" data-act="tab" data-v="cal">캘린더</button></div><div class="card" data-m-scope>';
     for (const [ri, w] of list.entries()) {
@@ -410,8 +420,10 @@
       const sets = exs.reduce((a, e) => a + e.sets.filter((s) => s.reps > 0).length, 0);
       const vol = exs.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.kg || 0) * (s.reps || 0), 0), 0);
       // 종목마다 세트(kg×횟수) 한 줄. 4종목까지 보이고 나머지는 「외 N종목」
+      const cds = core.cardioItems(w).map((c) => '<div class="rw-x"><b>' + esc(c.name) + '</b> <span class="muted num">' + esc(c.text) + '</span></div>').join('');
+      const head = [mdLabel(w.date), sets ? sets + '세트' : '', vol ? '볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '', !sets && !vol ? (w.futsal ? '풋살' : '유산소') : ''].filter(Boolean).join(', ');
       const lines = exs.slice(0, 4).map((e) => '<div class="rw-x"><b>' + esc(e.name) + '</b> <span class="muted num">' + esc(setsLine(e.sets, e.name)) + '</span></div>').join('') + (exs.length > 4 ? '<div class="rw-x muted">외 ' + (exs.length - 4) + '종목</div>' : '');
-      h += '<button class="rw top" data-act="gocal" data-date="' + esc(w.date) + '" data-m="rise" data-m-key="home:rw:' + esc(w.date) + '" data-m-d="' + ri * 60 + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="small muted num">' + mdLabel(w.date) + ', ' + sets + '세트' + (vol ? ', 볼륨 ' + core.fmtInt(Math.round(vol)) + 'kg' : '') + '</div>' + lines + '</div></button>';
+      h += '<button class="rw top" data-act="gocal" data-date="' + esc(w.date) + '" data-m="rise" data-m-key="home:rw:' + esc(w.date) + '" data-m-d="' + ri * 60 + '"><div class="rw-d"><b class="num">' + (+w.date.slice(8, 10)) + '</b><span>' + esc(dowOf(w.date)) + '</span></div><div class="grow"><div class="small muted num">' + head + '</div>' + lines + cds + '</div></button>';
     }
     return h + '</div>';
   }
@@ -757,12 +769,75 @@
   const PHOTO_PICK = 4, PHOTO_PARTS = 6; // 한 번에 고르는 사진 수, 나눈 조각까지 보내는 장 수
   const touchy = () => !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
   const photoBtn = (ic, label, attr, off) => '<label class="btn gray' + (off ? ' off' : '') + '" role="button">' + ICON[ic] + label + '<input type="file" accept="image/*"' + attr + ' data-ai="photo"' + (off ? ' disabled' : '') + ' hidden></label>';
+  // 읽는 동안 지금 무엇을 하는지 한 단계씩 보인다(0.11.0, 식단멱살 「AI가 계산하고 있어요」 화면과 같은 방식). 단계는 서버가 실제로 알려 준 것만 넘긴다
+  const AI_STEPS = {
+    photo: [['shrink', '사진 줄이기', '찍은 곳 정보를 빼고 작게 만들어요'], ['send', '사진 보내기', ''], ['see', '사진 속 글자 읽기', '숫자와 이름표를 줄마다 옮겨 적어요'], ['fill', '종목과 세트 나누기', '무게, 횟수, 시간을 제자리에 넣어요'], ['check', '숫자 맞춰 보기', '사진에 있는 숫자인지 한 번 더 봐요']],
+    text: [['send', '적은 글 보내기', ''], ['fill', '종목과 세트 나누기', '무게, 횟수, 시간을 제자리에 넣어요'], ['check', '숫자 맞춰 보기', '글에 있는 숫자인지 한 번 더 봐요']],
+  };
+  let aiTick = null;
+  function progStart(kind, n) {
+    const ms = (S.aiMs && S.aiMs[kind]) || [], est = ms.length ? Math.max(1, Math.round(ms.slice().sort((a, b) => a - b)[Math.floor(ms.length / 2)] / 1000)) : 0;
+    const G = S.paste.prog = { kind, n: n || 0, i: 0, d: {}, t0: Date.now(), est, img: '', again: false, ctl: {} };
+    clearInterval(aiTick);
+    aiTick = setInterval(() => { if (S.paste.prog !== G) { clearInterval(aiTick); return; } progSec(); }, 1000);
+    return G;
+  }
+  const progSay = (G) => { const s = Math.floor((Date.now() - G.t0) / 1000), slow = s > Math.max(12, G.est * 2); return s + '초' + (slow ? ', 평소보다 오래 걸려요. 계속 읽고 있어요' : ', 보통 ' + (G.est ? G.est + '초' : G.kind === 'photo' ? '4~10초' : '3~6초')); };
+  function progSec() { const el = $('#aiSec'), G = S.paste.prog; if (el && G) el.textContent = progSay(G); }
+  const progState = (G, i) => (i < G.i ? 'ok' : i === G.i ? 'run' : 'wait');
+  const progBody = (G, i) => { const st = AI_STEPS[G.kind][i]; return G.d[st[0]] || (progState(G, i) === 'ok' ? '' : st[2]); };
+  const progIc = (s, i) => (s === 'ok' ? ICON.check : s === 'run' ? '<span class="spin">' + ICON.refresh + '</span>' : '<b class="num">' + (i + 1) + '</b>');
+  function progHtml() {
+    const G = S.paste.prog, st = AI_STEPS[G.kind];
+    return '<div class="aip" id="aiProg" aria-busy="true"><div class="aip-h">' + (G.kind === 'photo' ? '<span class="aip-f"><img id="aiThumb" alt="" ' + (G.img ? 'src="' + G.img + '"' : 'hidden') + '><i></i></span>' : '') +
+      '<div class="grow"><b class="aip-t" role="status">' + (G.kind === 'photo' ? '사진을 읽고 있어요' : '적은 글을 읽고 있어요') + '</b><span class="small muted num" id="aiSec">' + esc(progSay(G)) + '</span></div></div>' +
+      '<ol class="aip-l">' + st.map((x, i) => { const s = progState(G, i); return '<li class="' + s + '" data-ps="' + i + '" data-st="' + s + '"><span class="aip-i">' + progIc(s, i) + '</span><div class="grow"><b>' + x[1] + '</b><span class="aip-b num">' + esc(progBody(G, i)) + '</span></div></li>'; }).join('') + '</ol>' +
+      '<div class="btnrow"><button class="btn gray sm" data-act="aibg">기다리지 않기</button><button class="btn gray sm fit" data-act="aistop">그만두기</button></div>' +
+      '<p class="xs muted" style="margin:8px 0 0">다른 화면을 봐도 계속 읽고, 끝나면 알려 드려요.</p></div>';
+  }
+  // 바뀐 줄만 고친다(다시 그리면 도는 표시가 끊긴다)
+  function progPaint() {
+    const box = $('#aiProg'), G = S.paste.prog;
+    if (!box || !G) return;
+    const im = $('#aiThumb'); if (im && G.img && im.hidden) { im.src = G.img; im.hidden = false; }
+    for (const li of box.querySelectorAll('[data-ps]')) {
+      const i = +li.dataset.ps, s = progState(G, i), b = li.querySelector('.aip-b'), t = progBody(G, i);
+      if (li.dataset.st !== s) { li.dataset.st = s; li.className = s; li.querySelector('.aip-i').innerHTML = progIc(s, i); }
+      if (b.textContent !== t) b.textContent = t;
+    }
+    progSec();
+  }
+  // key 단계로 넘어간다(뒤로 가지 않는다). text 는 그 단계에 적을 말
+  function progTo(G, key, text) {
+    if (S.paste.prog !== G) return;
+    const i = AI_STEPS[G.kind].findIndex((x) => x[0] === key);
+    if (i < 0) return;
+    if (text !== undefined) G.d[key] = text;
+    if (i > G.i) G.i = i;
+    progPaint();
+  }
+  const cut1 = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
+  // 서버가 보낸 진행 알림(api.parse)을 단계로 바꾼다
+  function progFrom(G, s, m) {
+    const pic = G.kind === 'photo', size = G.kb ? ' (' + G.kb + ')' : '';
+    if (s === 'send') progTo(G, 'send', m.p + '% 보냈어요' + size);
+    else if (s === 'sent') progTo(G, 'send', '다 보냈어요' + size);
+    else if (s === 'got') progTo(G, pic ? 'see' : 'fill');
+    else if (s === 'see') { if (m.n) progTo(G, 'see', m.n + '줄 읽었어요. 「' + cut1(m.t || '', 24) + '」'); }
+    else if (s === 'fill') { if (m.n) G.d.see = m.n + '줄 읽었어요'; progTo(G, 'fill', m.k ? m.k + '종목째, ' + m.names[m.names.length - 1] : undefined); }
+    else if (s === 'again') { G.i = Math.max(0, AI_STEPS[G.kind].findIndex((x) => x[0] === (pic ? 'see' : 'fill'))); G.d.see = G.d.fill = ''; G.d[pic ? 'see' : 'fill'] = '한 번 막혀서 다시 읽고 있어요'; progPaint(); }
+  }
+  function progEnd(G, ok) {
+    clearInterval(aiTick);
+    if (ok) { const ms = Date.now() - G.t0, a = { ...(S.aiMs || {}) }; a[G.kind] = [...(a[G.kind] || []), ms].slice(-5); S.aiMs = a; store.setSetting('aiMs', a); } // 다음에 「보통 N초」로 보인다(폰에만)
+    if (S.paste.prog === G) S.paste.prog = null;
+  }
   function aiBoxInner() {
-    const P = S.paste, busy = P.busy, pic = busy === 'photo';
-    const spin = (t) => '<span class="spin">' + ICON.refresh + '</span>' + t;
+    const P = S.paste, busy = P.busy;
+    if (busy && P.prog) return progHtml();
     return '<label class="field" style="margin:0"><span>글이나 사진으로 적기</span><textarea class="inp aitext" id="rawText" data-in="raw" spellcheck="false" placeholder="헤비에서 복사한 글을 붙여넣거나 말하듯 적어 주세요.&#10;예: 어제 벤치 60에 10개 3세트, 러닝 20분"' + (busy ? ' readonly' : '') + '>' + esc(P.raw) + '</textarea></label>' +
-      (P.err ? '<p class="small c-bad" role="alert" style="margin:8px 0 0">' + esc(P.err) + '</p>' : '') +
-      '<button class="btn sub" style="margin-top:12px" data-act="airead"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? spin(pic ? '사진을 읽는 중이에요' : 'AI가 읽는 중이에요') : 'AI로 채우기') + '</button>' +
+      (P.err ? '<p class="small c-bad" role="alert" style="margin:8px 0 0">' + esc(P.err) + '</p>' + (P.pics ? '<button class="btn gray sm" style="margin-top:8px" data-act="aiagain">' + ICON.refresh + '올린 사진 다시 읽기</button>' : '') : '') +
+      '<button class="btn sub" style="margin-top:12px" data-act="airead"' + (busy ? ' disabled aria-busy="true"' : '') + '>AI로 채우기</button>' +
       '<div class="btnrow" style="margin-top:8px">' + (touchy() ? photoBtn('camera', '사진 찍기', ' capture="environment"', busy) + photoBtn('image', '앨범에서', ' multiple', busy) : photoBtn('image', '사진 올리기', ' multiple', busy)) + '</div>' +
       '<p class="xs muted" style="margin:8px 0 0">자전거나 러닝머신 계기판, 워치나 운동 앱 화면, 운동 노트를 읽어요. 글과 사진은 클로드 AI로 보내 읽고, 입력란에 채워 드려요. 보고 저장하면 끝나요.</p>';
   }
@@ -784,9 +859,11 @@
     const s = c.toDataURL('image/jpeg', q); c.width = c.height = 0;
     return s;
   }
-  async function readPhotos(files) {
+  const breathe = () => new Promise((r) => setTimeout(r, 30)); // 사진을 줄이는 동안 화면이 멈추지 않게 한 번 쉰다
+  async function readPhotos(files, on) {
     const out = { parts: [], thumbs: [], day: '' }, each = Math.floor(PHOTO_PARTS / files.length);
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
+      on(i, out); await breathe();
       const { im, free } = await openImg(f);
       try {
         const w = im.naturalWidth, h = im.naturalHeight, tall = h > w * 2.4, k = Math.min(1, 720 / (tall ? w : Math.max(w, h)), 6000 / h);
@@ -804,36 +881,62 @@
     const P = S.paste, all = [...list], files = all.slice(0, PHOTO_PICK);
     if (P.busy || !files.length) return;
     clearTimeout(parseTimer); parseTimer = null;
-    P.busy = 'photo'; P.err = ''; renderAiBox();
+    P.busy = 'photo'; P.err = ''; P.pics = null;
+    const G = progStart('photo', files.length);
+    renderAiBox();
     let pics = null;
-    try { pics = await readPhotos(files); } catch (e) { pics = null; }
+    try { pics = await readPhotos(files, (i, o) => { if (i && !G.img) G.img = o.thumbs[0].src; progTo(G, 'shrink', files.length > 1 ? files.length + '장 가운데 ' + (i + 1) + '장째' : undefined); }); } catch (e) { pics = null; }
     if (WM.native && WM.native.dropShots) WM.native.dropShots(); // 앱이 찍어 둔 임시 사진은 바로 지운다
     P.busy = false;
-    if (!pics) { P.err = '이 사진은 열 수 없어요. 화면 캡처나 JPG 사진으로 올려 주세요.'; renderAiBox(); return; }
+    if (S.paste.prog !== G) return; // 그만뒀다
+    if (!pics) { progEnd(G); P.err = '이 사진은 열 수 없어요. 화면 캡처나 JPG 사진으로 올려 주세요.'; renderAiBox(); return; }
     if (all.length > PHOTO_PICK) toast('사진은 한 번에 ' + PHOTO_PICK + '장까지 읽어요');
-    await aiRead(pics);
+    pics.n = files.length;
+    await aiRead(pics, G);
   }
-  async function aiRead(pics) {
+  const kbTxt = (parts) => { const b = parts.reduce((a, s) => a + s.length * 0.75, 0); return b > 1048576 ? core.round1(b / 1048576) + 'MB' : Math.max(1, Math.round(b / 1024)) + 'KB'; };
+  // 읽던 것을 그만둔다. 사진은 남겨 두어 다시 고르지 않아도 된다
+  function aiStop() {
+    const P = S.paste, G = P.prog;
+    if (!G) return;
+    const stop = G.ctl.stop;
+    progEnd(G); P.busy = false; if (stop) stop();
+    if (S.tab === 'rec' && !S.sheet) render();
+    toast('읽기를 그만뒀어요');
+  }
+  async function aiRead(pics, G) {
     const P = S.paste, raw = P.raw.trim(), rec = WM.mods.rec;
     clearTimeout(parseTimer); parseTimer = null;
     if (P.busy) return;
     if (!raw && !pics) { toast('운동한 내용을 먼저 적어 주세요'); return; }
-    if (!S.ai) { toast('AI 읽기는 아직 쓸 수 없어요'); return; }
-    P.busy = pics ? 'photo' : true; P.err = ''; renderAiBox();
+    if (!S.ai) { if (G) progEnd(G); toast('AI 읽기는 아직 쓸 수 없어요'); return; }
+    P.busy = pics ? 'photo' : true; P.err = ''; P.pics = pics || null;
+    if (!G) { G = progStart(pics ? 'photo' : 'text', pics ? pics.n : 0); renderAiBox(); }
+    if (pics) { G.img = pics.thumbs[0].src; G.kb = kbTxt(pics.parts); G.d.shrink = (pics.n || 1) + '장을 ' + G.kb + '로 줄였어요'; }
+    progTo(G, 'send', '');
     let p = null, err = '';
     try {
       const n = rec.names();
-      const ai = await api.parse({ text: raw, today: core.todayKST(), names: n.all, recent: n.recent, ...(pics ? { photos: pics.parts } : {}) });
+      const ai = await api.parse({ text: raw, today: core.todayKST(), names: n.all, recent: n.recent, ...(pics ? { photos: pics.parts } : {}) }, (s, m) => progFrom(G, s, m), G.ctl);
+      if (S.paste.prog !== G) return; // 그만뒀다
       p = core.fromAi(ai, { text: raw, today: core.todayKST(), canon: canonName, known: rec.known, unitOf: unitFor, lastKg: rec.lastKg, photo: !!pics });
       if (!p.exercises.length && !p.futsal && !p.km && !p.min && !p.steps) {
         err = pics ? '사진에서 운동 기록을 찾지 못했어요.' + (p.unread.length ? ' (' + p.unread[0] + ')' : '') + ' 숫자가 크게 보이게 다시 찍어 주세요.' : '운동 기록을 찾지 못했어요. 종목과 횟수를 넣어 다시 적어 주세요.';
         p = null;
       }
-    } catch (e) { err = e.code ? e.message + '.' : '읽다가 문제가 생겼어요. 다시 해 주세요.'; p = null; }
+    } catch (e) { if (S.paste.prog !== G) return; err = e.code ? e.message + '.' : '읽다가 문제가 생겼어요. 다시 해 주세요.'; p = null; }
+    if (p) {
+      const sets = p.exercises.flatMap((x) => x.sets), bad = sets.filter((s) => s.ok === false).length;
+      G.d.fill = p.exercises.length ? p.exercises.length + '종목, ' + sets.length + '세트' : '풋살, 유산소';
+      progTo(G, 'check', bad ? '확인할 숫자 ' + bad + '곳이 있어요' : '숫자가 모두 맞아요');
+      await new Promise((r) => setTimeout(r, 450)); // 맞춰 본 결과를 읽을 짬
+      if (S.paste.prog !== G) return;
+    }
+    progEnd(G, !!p);
     P.busy = false;
     if (p) {
       const why = rec.fill(p, raw, pics);
-      if (!why) { S.paste = { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false }; S.mode = 'session'; if (!S.sheet) { render(); if (S.tab === 'rec') root.scrollTo(0, 0); } toast(p.exercises.length ? p.exercises.length + '종목을 채웠어요. 보고 저장해 주세요' : '채웠어요. 보고 저장해 주세요'); return; }
+      if (!why) { S.paste = { raw: '', parsed: null, date: '', time: '', note: '', dateTouched: false, ignoreBad: false }; S.mode = 'session'; if (!S.sheet) { render(); if (S.tab === 'rec') root.scrollTo(0, 0); } toast(p.exercises.length ? p.exercises.length + '종목을 채웠어요. 보고 저장해 주세요' : '채웠어요. 보고 저장해 주세요', 0, S.tab === 'rec' ? null : { label: '보기', fn: () => goTab('rec') }); return; }
       err = why;
     } else if (raw) {
       // AI 가 막혀도 헤비 글은 앱이 직접 읽을 수 있다
@@ -872,7 +975,9 @@
   }
   async function clearOutbox(date) { await store.del('outbox', date); S.outbox = S.outbox.filter((o) => o.date !== date); }
   async function saveCompare(date, o) { await store.put('compares', { date, at: Date.now(), ...o }); }
-  // 한 날을 노션과 맞춘다. 결과: created, same, diff, failed
+  // 한 날을 노션과 맞춘다. 결과: created, updated, same, diff, failed
+  // 그 날짜 행이 이미 있으면(0.11.0): 앱이 마지막으로 본 그대로이거나 있던 것에 덧붙이기만 한 기록이면 묻지 않고 그 행을 고친다.
+  // 그 사이 노션에서 바뀐 값이 있어 덮으면 사라질 것이 있을 때만 대조 화면을 연다
   async function syncDay(w) {
     try {
       await ensureGoals();
@@ -883,10 +988,17 @@
         await afterCommit(w.date, r, 'new');
         return { status: 'created', result: r };
       }
-      if (!pv.diffs.length) {
+      const known = !!pv.sig && pv.sig === w.seen;
+      if (!pv.diffs.length && !(pv.words && (known || pv.adds))) {
         await saveCompare(w.date, { exists: true, diffs: [], choice: 'same' });
         await clearOutbox(w.date);
+        await keepSeen(w.date, pv.sig);
         return { status: 'same' };
+      }
+      if (known || pv.adds) {
+        const r = await api.save('commit', rec);
+        await afterCommit(w.date, r, 'update');
+        return { status: 'updated', result: r };
       }
       await saveCompare(w.date, { exists: true, diffs: pv.diffs, pageUrl: pv.pageUrl, choice: null });
       await setOutbox(w.date, 'diff');
@@ -897,10 +1009,17 @@
       return { status: 'failed', error: e.message };
     }
   }
+  // 폰이 마지막으로 본 노션 행의 지문을 그날 기록에 적어 둔다
+  async function keepSeen(date, sig) {
+    const w = S.workouts.find((x) => x.date === date);
+    if (!w || !sig || w.seen === sig) return;
+    w.seen = sig; await store.put('workouts', w);
+  }
   async function afterCommit(date, r, choice) {
     if (r.newGoals && r.newGoals.length) { S.goals = [...new Set([...S.goals, ...r.newGoals])]; await store.setSetting('goals', S.goals); }
     await saveCompare(date, { exists: choice !== 'new', diffs: [], choice, pageUrl: r.pageUrl });
     await clearOutbox(date);
+    await keepSeen(date, r.sig);
   }
   // 하루 기록을 폰에 저장하고, 연결돼 있으면 노션에도 보낸다. 결과 글과 대조 시트 여부를 돌려준다
   async function saveWorkout(w) {
@@ -917,8 +1036,9 @@
       if (S.configured) {
         const r = await syncDay(w);
         if (r.status === 'created') msg = '폰과 노션에 저장했어요' + (r.result.newGoals && r.result.newGoals.length ? '. 새 목표 ' + r.result.newGoals.length + '개' : '');
+        else if (r.status === 'updated') msg = '폰에 저장하고, 노션 ' + mdLabel(w.date) + ' 기록도 고쳤어요' + (r.result.newGoals && r.result.newGoals.length ? '. 새 목표 ' + r.result.newGoals.length + '개' : '');
         else if (r.status === 'same') msg = '노션과 같아서 그대로 뒀어요';
-        else if (r.status === 'diff') { openDiff = true; msg = '노션에 이미 있어요. 차이를 골라 주세요'; }
+        else if (r.status === 'diff') { openDiff = true; msg = '노션 기록이 그 사이 바뀌었어요. 남길 쪽을 골라 주세요'; }
         else msg = '폰에는 저장했어요. 노션에는 못 보냈어요 (' + r.error + '). 다음에 다시 보낼게요';
       }
       const pv = WM.mods.plan.view();
@@ -1081,12 +1201,18 @@
         // 노션 AI 가 쓴 세부 기록의 엉터리 이름(세트별, 세트1, 60kg)을 고치고 사전 이름 하나로 묶는다
         const fixedSets = core.repairSets(r.sets || {}, r.detail, r.mains).sets;
         const exercises = canonExercises(Object.entries(fixedSets).map(([name, sets]) => ({ name, note: '', sets: sets.map(([kg, reps]) => ({ kg: kg || null, reps, sec: null, km: null, type: 'n' })) })));
-        const c = r.cardio || {};
+        // 세부 기록에 이름이 적힌 유산소(스피닝, 러닝)는 종목으로 넣고, 남은 시간과 거리만 그날 유산소로 둔다(0.11.0)
+        const runs = core.cardioFromDetail(r.detail), sumOf = (k) => runs.reduce((a, x) => a + (+x[k] || 0), 0);
+        const left = (v, u, tol) => { const d = core.round2((+v || 0) - u); return d > tol ? d : 0; };
+        const c = { min: left(c0.min, sumOf('sec') / 60, 0.1), km: left(c0.km, sumOf('km'), 0.02) };
+        if (runs.length) exercises.push(...canonExercises(runs.map((x) => ({ name: x.name, note: '', sets: [{ kg: null, reps: null, sec: x.sec, km: x.km, type: 'n' }] }))));
         const hv = String(r.detail || '').match(/https:\/\/hevy\.com\/workout\/[\w-]+/);
-        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: r.memo || core.noteFromDetail(r.detail, exercises.length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '' };
+        const w = { date: r.date, time: r.time || '', title: '노션 기록', note: r.memo || core.noteFromDetail(r.detail, Object.keys(fixedSets).length > 0), hevyUrl: hv ? hv[0] : '', exercises, cardio: (c.min || c.km) ? { min: c.min || 0, sec: 0, km: c.km || 0, steps: 0 } : null, futsal: (r.types || []).includes('풋살'), source: 'notion', from: r.from || '', seen: WM.nt.sigOf(r) };
         n++;
-        if (local && JSON.stringify(local) === JSON.stringify(w)) continue; // 바뀐 것이 없다
+        const bare = (x) => JSON.stringify({ ...x, seen: '' });
+        if (local && local.seen === w.seen && bare(local) === bare(w)) continue; // 바뀐 것이 없다
         await store.put('workouts', w);
+        if (local && bare(local) === bare(w)) { local.seen = w.seen; continue; } // 지문만 새로 적는다
         const i = S.workouts.findIndex((x) => x.date === r.date);
         if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
         res.changed++;
@@ -1113,7 +1239,7 @@
     return res;
   }
   // 앱을 열 때: 처음이면 올해 기록 전부, 아니면 최근 3주를 노션에서 다시 읽는다(노션 AI 로 넣은 날도 홈에 뜨게)
-  const IMPORT_VER = 5;
+  const IMPORT_VER = 6;
   // 폰에서 저장해 노션에 보낸 날을 그 뒤에 노션에서 고쳤는지 본다(최근 2주). 다르면 덮지 않고 홈 위에 대조 줄을 띄운다
   async function checkSentDays() {
     const from = core.addDays(core.todayKST(), -14);
@@ -1138,7 +1264,7 @@
     if (S.syncing) { if (manual) toast('지금 노션과 맞추고 있어요'); return; }
     if (!manual && !force && Date.now() - syncAt < 120e3) return;
     syncAt = Date.now();
-    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용). 4: 엉터리 종목 이름 고치기, 사전 이름 하나로. 5: 폰 기록에 빠진 노션 메모 채우기
+    // 읽는 방식이 바뀌면(IMPORT_VER) 한 번은 올해 기록을 전부 다시 읽는다. 2: 옛 세부 기록, 메인 숫자, 빈 행 빼기. 3: 세부 기록의 메모(컨디션, 유산소, 풋살 내용). 4: 엉터리 종목 이름 고치기, 사전 이름 하나로. 5: 폰 기록에 빠진 노션 메모 채우기. 6: 유산소 종목 이름
     const ver = await store.getSetting('importVer', 0);
     const first = ver < IMPORT_VER || (S.linkMode === 'key' && !S.workouts.some((w) => w.source === 'notion'));
     S.syncing = true; nChipRefresh(); if (first && S.tab === 'home' && !S.sheet) render();
@@ -1249,7 +1375,10 @@
     try {
       if (act === 'tab') goTab(ds.v);
       else if (act === 'mode') { S.mode = ds.v; S.paste.err = ''; render(); }
-    else if (act === 'airead') await aiRead();
+      else if (act === 'airead') await aiRead();
+      else if (act === 'aiagain') await aiRead(S.paste.pics);
+      else if (act === 'aistop') aiStop();
+      else if (act === 'aibg') goTab('home');
       else if (act === 'close') { closeSheet(); render(); }
       else if (act === 'update') await startUpdate();
       else if (act === 'save') await savePaste();

@@ -47,6 +47,57 @@
     return data;
   }
 
+  // 글, 사진을 AI 로 읽는다(0.7.0). 0.11.0: 서버가 어디까지 했는지 한 줄씩 보내면 on(단계, 값)으로 알린다. ctl.stop() 이면 멈춘다
+  //   send(보낸 %), sent, got, see(사진 글자), fill(종목), again(다른 AI 로 다시)
+  const whole = async (body) => (await call('POST', '/api/parse', body, 58000)).result;
+  async function parse(body, on, ctl) {
+    if (!on || typeof XMLHttpRequest === 'undefined') return whole(body);
+    const c = await config();
+    if (!c.key) throw fail('앱 키를 설정에 넣어 주세요', 'nokey');
+    try { return await live(c, body, on, ctl || {}); } catch (e) {
+      if (e.code !== 'cut') throw e;
+      on('again', {}); return whole(body); // 흘려 받다가 끊기면 한 번에 받는 길로 다시
+    }
+  }
+  function live(c, body, on, ctl) {
+    return new Promise((ok, no) => {
+      const x = new XMLHttpRequest();
+      let at = 0, last = Date.now(), got = false, end = false, tm = null;
+      const fin = (f, v) => { if (end) return; end = true; clearInterval(tm); ctl.stop = null; f(v); };
+      const nd = () => /ndjson/.test(x.getResponseHeader('Content-Type') || '');
+      const read = () => {
+        const t = x.responseText || ''; let i;
+        while (!end && (i = t.indexOf('\n', at)) >= 0) {
+          const s = t.slice(at, i).trim(); at = i + 1;
+          let m = null; try { m = s ? JSON.parse(s) : null; } catch (e) { m = null; }
+          if (!m) continue;
+          got = true;
+          if (m.s === 'done') fin(ok, m.result);
+          else if (m.s === 'fail') fin(no, fail(m.error || 'AI 가 대답하지 않았어요', 'api', m.status));
+          else if (m.s !== 'tick') on(m.s, m);
+        }
+      };
+      tm = setInterval(() => { if (Date.now() - last > (got ? 25000 : 60000)) { fin(no, fail('서버에 닿지 않았어요', 'net')); x.abort(); } }, 1000);
+      x.open('POST', c.base + '/api/parse');
+      x.setRequestHeader('x-app-key', c.key); x.setRequestHeader('Content-Type', 'application/json');
+      if (x.upload) {
+        x.upload.onprogress = (e) => { last = Date.now(); if (e.lengthComputable && e.total) on('send', { p: Math.min(100, Math.round((e.loaded / e.total) * 100)) }); };
+        x.upload.onload = () => { last = Date.now(); on('sent', {}); };
+      }
+      x.onprogress = () => { last = Date.now(); if (x.status === 200 && nd()) read(); };
+      x.onload = () => {
+        if (x.status === 200 && nd()) { read(); fin(no, fail('읽던 중에 끊겼어요', 'cut')); return; }
+        let d = null; try { d = JSON.parse(x.responseText); } catch (e) { d = null; }
+        if (x.status === 401) fin(no, fail('앱 키가 틀려요', 'auth', 401));
+        else if (x.status !== 200 || !d || d.ok === false) fin(no, fail((d && d.error) || '서버 오류 ' + x.status, 'api', x.status));
+        else fin(ok, d.result);
+      };
+      x.onerror = () => fin(no, got ? fail('읽던 중에 끊겼어요', 'cut') : fail('서버에 닿지 않았어요', 'net'));
+      ctl.stop = () => { fin(no, fail('그만뒀어요', 'stop')); x.abort(); };
+      x.send(JSON.stringify({ ...body, live: 1 }));
+    });
+  }
+
   WM.api = {
     APP_BASE, config, mode,
     configured: async () => !!(await mode()),
@@ -56,6 +107,6 @@
     goalStep: async (changes) => { const d = await call('POST', '/api/goals/step', { changes }); return { goals: d.goals || [], plan: d.plan || null }; }, // 다음 단계: 노션 목표 표를 한 단계(0.10.0, 연결 키가 있을 때만)
     records: via((from, to) => WM.link.records(from, to), async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || []),
     save: via((m, record) => WM.link.save(m, record), (m, record) => call('POST', '/api/save', { mode: m, record })),
-    parse: async (body) => (await call('POST', '/api/parse', body, 58000)).result, // 글을 AI 로 읽는다(0.7.0)
+    parse,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -11,6 +11,15 @@
   'use strict';
   const DEFAULT_TITLE_PREFIX = '\u{1F3CB}\u{1F3FC}';
 
+  // 노션 행의 지문(0.11.0). 폰이 마지막으로 본 노션과 지금 노션이 같은지 견줄 때만 쓴다
+  function sigOf(r) {
+    const n = (v) => (v === null || v === undefined || v === '' ? 0 : Math.round(+v * 100) / 100), c = r.cardio || {};
+    const s = JSON.stringify([r.date, r.time || '', (r.mains || []).map((m) => [m.name, n(m.kg), n(m.sets), n(m.reps)]), (r.parts || []).slice().sort(), (r.types || []).slice().sort(), n(r.abs), n(c.min), n(c.km), r.detail || '', r.memo || '']);
+    let a = 0x811c9dc5, b = 0x1000193;
+    for (let i = 0; i < s.length; i++) { const x = s.charCodeAt(i); a = Math.imul(a ^ x, 0x01000193); b = Math.imul(b + x, 0x85ebca6b) ^ (b >>> 13); }
+    return (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length.toString(36);
+  }
+
   function create(core, notion, fail) {
     async function queryAll(env, dbId, body) {
       const out = [];
@@ -227,6 +236,30 @@
       return diffs;
     }
 
+    // 메모 줄만(순서 그대로). 표에 메모 속성이 따로 있으면 그것을 쓴다
+    const memoOf = (map, detail, memo, sets) => String((map.props.workouts.memo ? memo : core.noteFromDetail(detail, sets)) || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const cardioNames = (detail) => core.cardioFromDetail(detail).map((x) => core.nz(x.name)).sort();
+    // 숫자는 같아도 메모나 유산소 종목 이름이 달라졌나(차이 표에는 안 나온다)
+    function wordsDiffer(map, row, rec) {
+      const a = memoOf(map, row.detail, row.memo, true), b = memoOf(map, rec.detail, rec.note, true);
+      return a.join('\n') !== b.join('\n') || cardioNames(row.detail).join() !== cardioNames(rec.detail).join();
+    }
+    // 앱 기록이 노션에 있던 것을 모두 담고 있나(덧붙이기만 했나). 하나라도 빠지거나 바뀌었으면 false
+    function onlyAdds(map, row, rec) {
+      const aS = core.parseDetail(rec.detail || ''), am = new Map(Object.keys(aS).map((k) => [core.nz(k) || k, aS[k].map((s) => JSON.stringify(s))]));
+      for (const k of Object.keys(row.sets || {})) {
+        const have = (am.get(core.nz(k) || k) || []).slice();
+        for (const s of row.sets[k]) { const i = have.indexOf(JSON.stringify(s)); if (i < 0) return false; have.splice(i, 1); }
+      }
+      if (row.mains.some((m) => m.name && m.name !== '풋살') && !Object.keys(row.sets || {}).length) return false; // 세트를 못 읽은 근력 날은 묻는다
+      const c = rec.cardio || {}, c0 = row.cardio || {};
+      if ((+c0.min || 0) > (+c.min || 0) + 0.05 || (+c0.km || 0) > (+c.km || 0) + 0.005) return false;
+      if ((row.types || []).some((t) => !(rec.types || []).includes(t))) return false;
+      const memo = (map.props.workouts.memo ? String(rec.note || '') : String(rec.detail || '') + '\n' + String(rec.note || '')).replace(/\s+/g, '');
+      if (!memoOf(map, row.detail, row.memo, true).every((l) => memo.includes(l.replace(/\s+/g, '')))) return false;
+      return cardioNames(row.detail).every((x) => cardioNames(rec.detail).includes(x));
+    }
+
     // ---------- 저장 ----------
     function checkRecord(rec) {
       if (!rec || typeof rec !== 'object') throw fail(400, 'record 가 없어요');
@@ -247,7 +280,7 @@
         const r = rowToRecord(map, row);
         // 다른 루틴이 날짜만 넣어 둔 빈 행(메인도 세트도 없음)은 없는 것으로 보고 바로 채운다
         if (!r.mains.some((m) => m && m.name) && !Object.keys(r.sets || {}).length && !String(r.detail || '').trim()) return { ok: true, exists: false, emptyRow: true, pageUrl: r.pageUrl, diffs: [] };
-        return { ok: true, exists: true, pageUrl: r.pageUrl, diffs: diffRecord(map, r, rec) };
+        return { ok: true, exists: true, pageUrl: r.pageUrl, diffs: diffRecord(map, r, rec), sig: sigOf(r), adds: onlyAdds(map, r, rec), words: wordsDiffer(map, r, rec) };
       }
       // commit: 운동 목표 잇기(없으면 새로 만들기), Daily Task 잇기, 그날 행 만들기 또는 고치기
       const today = core.todayKST();
@@ -267,7 +300,7 @@
       let page;
       if (row) page = await notion(env, 'PATCH', '/pages/' + row.id, { properties: buildWorkoutProps(map, rec, goalIds, dailyIds, true) });
       else page = await notion(env, 'POST', '/pages', { parent: { database_id: map.dbs.workouts }, properties: buildWorkoutProps(map, rec, goalIds, dailyIds, false) });
-      return { ok: true, pageUrl: page.url || '', created: !row, newGoals };
+      return { ok: true, pageUrl: page.url || '', created: !row, newGoals, sig: page.properties ? sigOf(rowToRecord(map, page)) : '' };
     }
 
     // ---------- 부르는 쪽이 쓰는 것 ----------
@@ -401,5 +434,5 @@
     },
   };
 
-  return { create, mapDb, newDb, box };
+  return { create, mapDb, newDb, box, sigOf };
 });
