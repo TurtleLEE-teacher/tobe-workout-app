@@ -334,6 +334,7 @@
     let n = 0;
     for (const w of d.workouts) if (w && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Array.isArray(w.exercises)) { await store.put('workouts', w); n++; }
     for (const k of BACKUP_KEYS) if (d.settings && d.settings[k] !== null && d.settings[k] !== undefined) await store.setSetting(k, d.settings[k]);
+    if (S.bodyLink && d.settings && Array.isArray(d.settings.weights)) await WM.bodylink.markAll(d.settings.weights);
     for (const [k, v] of Object.entries(d.parts || {})) await store.setDict('parts', k, v);
     for (const [k, v] of Object.entries(d.aliases || {})) await store.setDict('aliases', k, v);
     await ui.loadAll();
@@ -490,6 +491,7 @@
   const STORES = ['workouts', 'aliases', 'parts', 'outbox', 'settings', 'compares'];
   async function wipeAll() {
     if (S.linkMode === 'token') await WM.link.off(); // 모두 지울 때 노션 허용도 거둔다
+    if (S.bodyLink) await WM.bodylink.off(); // 식단멱살 연결도 끊는다(식단멱살에 저장한 체중은 남는다)
     for (const s of STORES) await store.clear(s);
     try { for (const k of Object.keys(localStorage)) if (k.indexOf('wm_') === 0) localStorage.removeItem(k); } catch (e) { /* 없음 */ }
     S.sheetBack = null;
@@ -500,7 +502,7 @@
   function wipeSheetHtml() {
     let h = '<div class="panel">' + sheetTop('모든 기록 지우기') + '<div class="card">';
     h += '<p class="small" style="margin-top:0">이 폰에 저장된 운동 ' + S.workouts.length + '일, 루틴, 내 종목, 목표 설정을 모두 지워요. 되돌릴 수 없어요.</p>';
-    h += '<p class="small muted">' + (S.lastBackup ? '마지막 백업 파일: ' + esc(ui.mdLabel(S.lastBackup)) + '. ' : '아직 백업 파일을 내보낸 적이 없어요. ') + '남겨 두려면 먼저 백업 파일을 내보내 주세요.' + (S.configured ? ' 노션으로 보낸 기록은 노션에 그대로 남아요.' : '') + '</p>';
+    h += '<p class="small muted">' + (S.lastBackup ? '마지막 백업 파일: ' + esc(ui.mdLabel(S.lastBackup)) + '. ' : '아직 백업 파일을 내보낸 적이 없어요. ') + '남겨 두려면 먼저 백업 파일을 내보내 주세요.' + (S.configured ? ' 노션으로 보낸 기록은 노션에 그대로 남아요.' : '') + (S.bodyLink ? ' 식단멱살과 같이 보던 체중은 식단멱살에 남아요.' : '') + '</p>';
     h += '<div class="stack"><button class="btn danger" data-act="mywipego">모두 지우기</button><button class="btn sub" data-act="mybackup">먼저 백업 파일 내보내기</button><button class="btn gray" data-act="close">돌아가기</button></div></div></div>';
     return h;
   }

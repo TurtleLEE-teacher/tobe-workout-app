@@ -1451,7 +1451,7 @@
   WM.mods = WM.mods || {};
   WM.ui = {
     S, core, store, api, $, esc, toast, render, renderSheet, openSheet, closeSheet, goTab, mdLabel, dowOf, DOW, toNum, nonEmpty, ICON, PAGES, PARENT, pageHead, checkUpdate, getChannel, appInfo, APP_BASE, PLAY_PAGE,
-    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, loadLink, linkId, linked, setOutbox, syncDay, extrasCardio, aiBoxHtml,
+    charSrc, CHAR_READY, signal, scoreOpt, partDict, history, weekOf, isLiftDay, dayKind, setsLine, unitFor, wTxt, wNum, canonName, canonExercises, saveWorkout, deleteWorkout, sortWorkouts, touch, loadAll, loadLink, linkId, linked, setOutbox, syncDay, extrasCardio, aiBoxHtml, readPhotos,
     lic, TILE, THEMES, applyTheme, lastWeekReport, fold, motion, notifyLater, mmdd,
   };
 
@@ -1465,7 +1465,7 @@
     notifyLater();
     // 앱으로 돌아오면: 새 버전 확인, 날이 바뀌었으면 다시 그리기, 알림 다시 예약
     let lastDay = core.todayKST();
-    if (WM.native && WM.native.onResume) WM.native.onResume(() => { checkUpdate(); notifyLater(); autoSync(); if (core.todayKST() !== lastDay) { lastDay = core.todayKST(); if (!S.sheet) render(); } });
+    if (WM.native && WM.native.onResume) WM.native.onResume(() => { checkUpdate(); notifyLater(); autoSync(); if (WM.mods.body.back) WM.mods.body.back(); if (core.todayKST() !== lastDay) { lastDay = core.todayKST(); if (!S.sheet) render(); } });
     autoSync();
     // 화면으로 돌아왔을 때(2분에 한 번까지), 홈이 떠 있는 동안 5분마다 노션과 맞춘다(식단멱살과 같은 방식)
     doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'visible') autoSync(); });

@@ -108,5 +108,6 @@
     records: via((from, to) => WM.link.records(from, to), async (from, to) => (await call('GET', '/api/records?from=' + encodeURIComponent(from || '') + (to ? '&to=' + encodeURIComponent(to) : ''))).records || []),
     save: via((m, record) => WM.link.save(m, record), (m, record) => call('POST', '/api/save', { mode: m, record })),
     parse,
+    bodyPhoto: async (photos) => (await call('POST', '/api/body-photo', { photos }, 58000)).result, // 인바디 사진(0.12.0, 연결 키가 있을 때만)
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
