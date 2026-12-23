@@ -1704,6 +1704,46 @@ test('Worker: 있는 날에 덧붙인 기록은 adds, 바뀐 기록은 아니고
   } finally { globalThis.fetch = realFetch; }
 });
 
+// ============ 식단멱살과 체중, 체성분 같이 보기 (0.12.0) ============
+const loadBL = () => { const g = { WM: {}, crypto: globalThis.crypto }; new Function('globalThis', fs.readFileSync(path.join(root, 'www', 'js', 'bodylink.js'), 'utf8'))(g); return g.WM.bodylink; };
+test('체중 같이 보기: 연결하면 보낼 것을 보내고, 온 것을 합치고, 보내는 사이 고친 날은 남긴다', async () => {
+  const BL = loadBL(), m = new Map(), store = { getSetting: async (k, d) => (m.has(k) ? structuredClone(m.get(k)) : d), setSetting: async (k, v) => { m.set(k, structuredClone(v)); }, del: async (s, k) => { m.delete(k); } };
+  let list = [{ date: '2026-12-01', kg: 74, fat: null, muscle: null }], now = Date.parse('2026-12-20T00:00:00Z'), reply = null; const sent = [];
+  const x = BL.create({ store, now: () => now, fetch: async (u, o) => { const p = new URL(u).pathname; if (p === '/auth/poll') return Response.json(reply || { ok: false }); sent.push({ p, h: o.headers.Authorization, b: JSON.parse(o.body) }); return reply(p, sent[sent.length - 1].b); } });
+  const io = { get: () => list, set: async (l) => { list = l; } };
+  await x.mark('2026-12-01'); assert.equal(m.size, 0, '연결 전에는 아무것도 적지 않는다'); assert.equal(await x.sync(io), 0); assert.equal(sent.length, 0);
+  const b = x.begin(true); await b.saved; assert.ok(/^https:\/\/diet-ai-macro\.ahfifa88\.workers\.dev\/auth\/start\?app=workout&m=app&n=[A-Za-z0-9]{24}$/.test(b.url));
+  assert.equal(await x.check(b.n, list), null); reply = { ok: true, token: 'full' }; assert.equal(await x.check(b.n, list), null, '체중 열쇠가 아니면 받지 않는다');
+  reply = { ok: true, kind: 'body', token: 't1', who: 'ab***@x.com' }; assert.equal((await x.check(b.n, list)).who, 'ab***@x.com');
+  reply = async () => { await x.mark('2026-12-01'); return Response.json({ ok: true, next: 7, more: false, diet: 1, items: [{ day: '2026-12-01', updated: 1, kg: 70, by: 'diet' }, { day: '2026-12-10', updated: 1, kg: 75, fat: 17, muscle: 35, score: 80, by: 'diet' }] }); };
+  now += 1000; const first = x.sync(io); reply = ((r0) => async (...a) => { const r = await r0(...a); reply = async () => Response.json({ ok: true, next: 9, more: false, diet: 1, items: [] }); return r; })(reply);
+  assert.equal(await first, 1); eq([sent[0].p, sent[0].h, sent[0].b.changes[0].day], ['/api/body', 'Bearer t1', '2026-12-01']);
+  eq(list, [{ date: '2026-12-01', kg: 74, fat: null, muscle: null }, { date: '2026-12-10', kg: 75, by: 'diet', fat: 17, muscle: 35, score: 80 }]); assert.equal(sent.length, 2, '남은 날을 이어서 보냈다'); eq(m.get('bodyDirty'), {});
+  reply = async () => Response.json({ error: 'x', code: 'auth' }, { status: 401 }); await assert.rejects(x.sync(io), (e) => e.code === 'auth'); eq([m.get('bodyLink').token, m.get('bodyLink').lost], ['', true]); assert.equal(await x.sync(io), 0, '끊긴 뒤에는 부르지 않는다');
+});
+test('체중 같이 보기: 모두에게 열기 전에는 연결 키가 있는 폰에서만 보이고, 열쇠는 백업 파일에 안 들어간다', () => {
+  const card = (ai) => { const S = { ai, weights: [] }, g = { WM: { core, store: {}, ui: { S, ICON: {}, esc: (s) => s, mdLabel: (s) => s, dowOf: () => '' }, mods: {}, bodylink: loadBL() } }; new Function('globalThis', fs.readFileSync(path.join(root, 'www', 'js', 'body.js'), 'utf8'))(g); return g.WM.mods.body.sheets.body(); };
+  assert.ok(card(true).includes('구글로 연결하기')); assert.ok(!card(false).includes('식단멱살')); assert.ok(!card(false).includes('인바디 사진으로'));
+  const keys = /const BACKUP_KEYS = \[([^\]]+)\]/.exec(fs.readFileSync(path.join(root, 'www', 'js', 'my.js'), 'utf8'))[1]; for (const k of ['bodyLink', 'bodyDirty', 'bodyPend']) assert.ok(!keys.includes(k));
+  assert.ok(fs.readFileSync(path.join(root, 'tools', 'patch-android.js'), 'utf8').includes('android:host="body"'));
+});
+test('인바디 사진: 읽은 값을 입력란에 맞추고, 안 맞거나 못 읽은 것을 알려 준다', () => {
+  const g = { WM: { core, store: {}, ui: { S: {}, ICON: {}, esc: (s) => s }, mods: {}, bodylink: {} } }; new Function('globalThis', fs.readFileSync(path.join(root, 'www', 'js', 'body.js'), 'utf8'))(g); const f = g.WM.mods.body.fromPhoto, T = '2026-12-23';
+  const r = { is_body: true, date: '2026-12-20', weight: 74.1, smm: 35.4, fat_kg: 12.5, fat_pct: 16.9, bmr: 1701, visceral: 5, score: 82 };
+  const a = f(r, T); eq([a.draft.date, a.draft.kg, a.draft.fat, a.draft.muscle, a.draft.score, a.bad], ['2026-12-20', '74.1', '16.9', '35.4', 82, false]);
+  assert.ok(f({ ...r, fat_pct: 26.9 }, T).bad, '체지방량과 안 맞음'); assert.equal(f({ ...r, fat_pct: null }, T).draft.fat, '16.9', '체지방량으로 채움');
+  const b = f({ ...r, date: '2027-01-01', smm: null, bmr: 99999 }, T); assert.equal(b.draft.date, undefined); assert.ok(/골격근량, 날짜/.test(b.msg)); assert.equal(b.draft.bmr, null);
+  assert.equal(f({ ...r, is_body: false }, T), null); assert.equal(f({ ...r, weight: null }, T), null);
+});
+test('Worker: 인바디 사진은 앱 키가 있어야 읽고, 앞 모델이 막히면 다음 모델로', async () => {
+  const w = await loadWorker(), env = newEnv({ CLAUDE_API_KEY: 'test-claude' }), jpg = '/9j/' + 'A'.repeat(80), out = { is_body: true, date: null, weight: 74.1, smm: 35.4, fat_kg: null, fat_pct: 16.9, bmr: null, visceral: null, score: null }; let n = 0; const seen = [];
+  globalThis.fetch = async (u, o) => { seen.push(JSON.parse(o.body)); return n++ ? Response.json({ content: [{ type: 'tool_use', name: 'report', input: out }] }) : Response.json({}, { status: 529 }); };
+  try {
+    assert.equal((await call(w, env, '/api/body-photo', { method: 'POST', key: false, body: { photos: [jpg] } })).status, 401); assert.equal((await call(w, env, '/api/body-photo', { method: 'POST', body: {} })).status, 400); assert.equal(seen.length, 0);
+    const r = await call(w, env, '/api/body-photo', { method: 'POST', body: { photos: [jpg] } }); eq([r.status, r.json.result], [200, out]); assert.notEqual(seen[0].model, seen[1].model); assert.equal(seen[1].messages[0].content[0].type, 'image'); assert.ok(seen[1].tools[0].input_schema.properties.weight);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 // ============ 실행 ============
 (async () => {
   let pass = 0, fail = 0, skip = 0;
