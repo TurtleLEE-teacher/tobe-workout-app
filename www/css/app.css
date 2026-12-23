@@ -597,4 +597,92 @@ details.gd li + li { margin-top: 4px; }
 .aip-l li.ok .aip-i { background: var(--pri); color: var(--on-pri); } .aip-l li.run .aip-i { background: var(--pri-l); }
 @media (prefers-reduced-motion: reduce) { .aip-f i { animation: none; } }
 /* 0.11.0 이번 주 유산소(부위 타일 아래 한 줄) */
-.pt.ct { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 8px; } .pt.ct .pt-v { flex: 1; } .pt.ct .pt-v b { font-size: 15px; } .pt.ct.nop .pt-s { margin-left: auto; }
+.pt.ct { grid-column: 1 / -1; align-items: stretch; gap: 8px; }
+
+/* ---------- 0.13.0 (2026-12-23): 총볼륨, 유산소, 복근(vol.js) ---------- */
+.ink { color: var(--ink); }
+/* 홈 총볼륨 카드 */
+.vh { display: flex; flex-direction: column; gap: 12px; width: calc(100% - 32px); margin-bottom: 8px; padding: 16px 20px; text-align: left; }
+.vh:active { background: var(--line2); }
+.vh-n, .vbig { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.vbig { margin: 8px 0 12px; }
+.vh-n > b, .vbig > b { font-size: 28px; font-weight: 800; line-height: 1.1; }
+.vh-n small, .vbig small { margin-left: 4px; font-size: 16px; font-weight: 700; }
+.vbar { position: relative; height: 8px; border-radius: 999px; background: var(--line2); overflow: hidden; }
+.vbar.sm { height: 4px; } .vbar.lg { height: 12px; }
+.vbar i { display: block; height: 100%; border-radius: 999px; background: var(--pri); transform-origin: left center; }
+.vbar i.good { background: var(--good); }
+.vbar em { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--card); }
+.vscale { display: flex; justify-content: space-between; margin-top: 4px; }
+.pt-g { font-size: 12px; color: var(--ink3); }
+.ct-t { align-items: baseline; }
+.vnav { display: flex; flex-direction: column; align-items: center; }
+.card > .between > .iconbtn:first-child { margin-left: -12px; } .card > .between > .iconbtn:last-child { margin-right: -12px; }
+.rptabs { margin: 0 16px 12px; background: var(--card); box-shadow: var(--sh); }
+.rptabs button { padding: 0; }
+.rptabs button.on { background: var(--ink); color: #fff; box-shadow: none; }
+
+/* 부위, 종목 줄 */
+.vrow { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line2); }
+.card h2 + .vrow, .card > .between:first-child + .vrow { border-top: 0; }
+.vrow:last-child { padding-bottom: 0; }
+.vrow.t { gap: 4px; padding: 8px 0; border-top: 0; }
+.vt { flex: none; font-weight: 700; color: var(--ink2); }
+.vt.good { color: #0a8f56; } .vt.mid { color: #a67c00; }
+.vfoot { display: flex; flex-direction: column; align-items: center; margin: 4px 16px 12px; }
+.vlink { min-height: 44px; }
+
+/* 부위 색 6개와 작은 차트 */
+.chart .p0 { fill: var(--pri); } .chart .p1 { fill: var(--pri-m); } .chart .p2 { fill: #4e5968; } .chart .p3 { fill: #ffaa00; } .chart .p4 { fill: #7a5af8; } .chart .p5 { fill: #10b26c; }
+.legend i.p0 { background: var(--pri); } .legend i.p1 { background: var(--pri-m); } .legend i.p2 { background: #4e5968; } .legend i.p3 { background: #ffaa00; } .legend i.p4 { background: #7a5af8; } .legend i.p5 { background: #10b26c; }
+.chart .dim { opacity: .45; }
+.chart .okb0 { fill: var(--good); }
+.chart .zone { fill: var(--good); opacity: .12; }
+.vgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.vgrid > div { min-width: 0; }
+.chart.mini { margin-top: 4px; }
+
+/* 부위별 목표 볼륨 */
+.vg-in { display: flex; align-items: center; gap: 8px; }
+.vg-in .inp { width: 112px; min-height: 44px; padding: 8px 12px; text-align: right; font-weight: 700; }
+.opt.sm { height: 36px; padding: 0 12px; font-size: 13px; }
+
+/* 기록 화면: 이번 주 부위 볼륨 */
+.recv { display: flex; flex-direction: column; gap: 12px; margin: 0 16px 12px; padding: 12px 16px; border-radius: var(--r2); background: var(--card); box-shadow: var(--sh); }
+.recv-r { display: flex; flex-direction: column; gap: 8px; }
+
+/* 유산소 */
+.cdr { padding: 12px 0; border-top: 1px solid var(--line2); }
+.cdr:last-child { padding-bottom: 0; }
+.cdr .feel { margin-top: 8px; }
+.cdr .feel button { height: 36px; font-size: 13px; }
+.mix { display: flex; gap: 2px; height: 12px; margin: 8px 0; border-radius: 999px; overflow: hidden; }
+.mix .b0 { background: var(--pri); } .mix .b1 { background: var(--pri-m); } .mix .b2 { background: #4e5968; }
+
+/* 복근 로드맵 */
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.stp { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 0; border-radius: var(--r2); border: 2px solid transparent; }
+.stp.on { border-color: var(--pri); background: var(--pri-l); }
+.stp b { font-size: 16px; font-weight: 800; }
+.stp span { font-size: 12px; color: var(--ink2); white-space: nowrap; }
+.stp.done b, .stp.done span { color: #0a8f56; }
+.torso { width: 100%; max-width: 64px; height: auto; }
+.ts-b { fill: #f6cfae; } .ts-l { fill: none; stroke: #a8653a; stroke-width: 1.6; stroke-linecap: round; } .ts-n { fill: #a8653a; }
+.axis, .ffmi { position: relative; height: 8px; margin-top: 16px; border-radius: 999px; background: linear-gradient(90deg, var(--line), var(--pri-m), var(--pri)); }
+.axis i, .ffmi i { position: absolute; top: 50%; width: 16px; height: 16px; border-radius: 50%; border: 4px solid var(--ink); background: #fff; transform: translate(-50%, -50%); }
+.axis em { position: absolute; top: -4px; bottom: -4px; border-radius: 999px; background: rgba(25, 31, 40, .16); }
+.axis-t, .ffmi-t { position: relative; height: 20px; margin-top: 8px; }
+.axis-t span, .ffmi-t span { position: absolute; transform: translateX(-50%); font-weight: 700; white-space: nowrap; }
+.ffmi { margin-top: 4px; } .ffmi em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink3); }
+.ffmi-t { margin-top: 4px; }
+
+/* 근거와 출처 */
+.evtabs { padding-bottom: 12px; }
+.gr { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 8px; border-radius: var(--r3); font-size: 12px; font-weight: 700; }
+.gr.good { background: #e7f8ef; color: #0a8f56; } .gr.mid { background: #fff7d1; color: #8a6700; } .gr.weak { background: var(--line2); color: var(--ink2); }
+.card.soft .gr { margin: 4px 4px 4px 0; } .card.soft .gr.weak { background: var(--card); }
+.ev { padding: 16px 0; border-top: 1px solid var(--line2); }
+.ev:first-child { padding-top: 0; border-top: 0; } .ev:last-child { padding-bottom: 0; }
+.ev .between { align-items: flex-start; }
+.evl { display: flex; flex-wrap: wrap; gap: 8px; }
+.evl a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--pri-l); color: var(--pri-d); font-size: 13px; font-weight: 700; text-decoration: none; }
