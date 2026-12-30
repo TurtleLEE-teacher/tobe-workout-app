@@ -219,13 +219,16 @@
     const todo = d.ses.filter((s) => s.at === today && !s.skip && (s.st === 'today' || (s.st === 'low' && s.k === 'lift')));
     const now = todo.find((s) => !s.opt) || todo[0], next = v.ses.filter((s) => s.date > today && s.st === 'plan' && !s.opt).sort((a, b) => (a.date < b.date ? -1 : 1))[0];
     const pct = Math.round(Math.min(1, v.rate) * 100), all = v.need > 0 && v.n >= v.need && v.rate >= 0.8;
-    const o = { v, pct, now, trained, tone: '', big: '', unit: '', sub: '', bubble: '' };
+    const o = { v, pct, now, trained, tone: '', big: '', unit: '', sub: '', rule: '', bubble: '' };
     if (v.rest) return { ...o, tone: 'rest', big: '쉼', unit: '이번 주', sub: '계획은 다음 주 월요일부터 이어져요', bubble: '푹 쉬고 다음 주에 만나요' };
     if (!v.need) return { ...o, big: v.d + v.extra + v.plus + '세트', unit: '했어요', sub: '이번 주 계획이 없어요. 계획을 먼저 세워 볼까요', bubble: '계획을 세우면 같이 맞춰 가요' };
     o.big = all ? '100%' : v.left ? v.left + '세트' : v.need - v.n + '번'; o.unit = all ? '계획을 채웠어요' : '남았어요';
     if (all && pct < 100) o.big = pct + '%';
     o.tone = all ? 'good' : '';
-    o.sub = '계획 ' + v.p + '세트 중 ' + v.d + '세트, 운동 ' + v.n + '/' + v.need + '번' + (v.plus + v.extra ? ', 더 한 것 ' + (v.plus + v.extra) + '세트' : '');
+    o.sub = '계획 ' + v.p + '세트 중 ' + v.d + '세트, 계획한 운동 ' + v.n + '/' + v.need + '번' + (v.plus + v.extra ? ', 더 한 것 ' + (v.plus + v.extra) + '세트' : '');
+    // 0.14.1: 한 세트만 하고 저장하면 번수가 그대로라 헷갈린다. 덜 채운 날이 있으면 몇 세트부터 1번인지 적는다
+    const sh = core.sesShort(v);
+    if (sh) o.rule = (sh.now ? '' : dayName(sh.dow) + ' ') + sh.t + core.josa(sh.t, '은', '는') + ' ' + sh.min + '세트부터 1번으로 세요. ' + sh.more + '세트 더 하면 돼요';
     o.bubble = all ? '이번 주 계획을 다 했어요' : now ? '오늘은 ' + now.t + (now.k === 'lift' ? ' ' + (now.p - now.d) + '세트' : '') + (now.k === 'lift' ? '예요' : core.josa(now.t, '이에요', '예요')) : trained ? (d.ses.some((s) => s.st === 'good' || s.st === 'mid') ? '오늘 계획 다 했어요' : '계획에 없던 날도 했네요') : v.owe.length ? dayName(v.owe[0].dow) + ' ' + v.owe[0].t + core.josa(v.owe[0].t, '이', '가') + ' 밀렸어요' : next ? '오늘은 쉬고, ' + dayName(next.dow) + '에 ' + next.t + core.josa(next.t, '을', '를') + ' 해요' : '오늘은 쉬는 날이에요';
     return o;
   }
@@ -280,7 +283,7 @@
     h += '<div class="pw-nav"><button class="iconbtn" data-act="planwk" data-v="-7" aria-label="지난주"' + (mon <= first ? ' disabled' : '') + '>' + ICON.left + '</button><span><b>' + (mon === tm ? '이번 주' : mon === core.addDays(tm, -7) ? '지난주' : mon === core.addDays(tm, 7) ? '다음 주' : ui.mmdd(mon) + ' 주') + '</b><span class="xs muted num">' + ui.mmdd(mon) + ' ~ ' + ui.mmdd(v.sunday) + (v.need && mon <= tm ? ', 계획 ' + v.p + '세트 중 ' + v.d + '세트' : v.p ? ', 계획 ' + v.p + '세트' : '') + '</span></span><button class="iconbtn" data-act="planwk" data-v="7" aria-label="다음 주"' + (mon > tm ? ' disabled' : '') + '>' + ICON.right + '</button></div>';
     for (const d of v.days) h += d.ses.length ? d.ses.map((s, i) => rowHtml(d, s, i, v, maxP)).join('') : rowHtml(d, null, 0, v, maxP);
     if (v.guess) h += '<p class="xs muted pw-foot">그 주에는 계획이 없어서 지금 계획과 견줬어요.</p>';
-    else if (mon === tm) h += '<p class="xs muted pw-foot">' + SRC[S.plan.src] + ' 운동을 저장하면 요일이 달라도 같은 부위 계획에 맞춰 채워요.</p>';
+    else if (mon === tm) h += '<p class="xs muted pw-foot">' + SRC[S.plan.src] + ' 운동을 저장하면 요일이 달라도 같은 부위 계획에 맞춰 채워요.' + (v.ses.some((s) => s.st === 'none') ? ' 시작하기 전 요일은 이번 주 계획에서 뺐어요.' : '') + '</p>';
     return h + '</div>';
   }
   const SRC = {

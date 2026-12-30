@@ -327,12 +327,12 @@
     const idle = idleDays(today);
     const limp = !trained && !v.rest && idle !== null && idle > 4; // 4일 넘게 쉬면 흐물
     const streak = core.goalStreak(history());
-    let h = '<div class="hero"><div class="between"><span class="hero-title">이번 주 계획</span><div class="chips">' + (streak ? '<button class="chip num" data-act="streak">' + ICON.flame + streak + '주 연속</button>' : '') + (v.need ? '<span class="chip num">운동 ' + v.n + '/' + v.need + '번</span>' : '') + '<button class="hshare" data-act="share" data-v="now" aria-label="공유하기">' + ICON.share + '</button></div></div>';
+    let h = '<div class="hero"><div class="between"><span class="hero-title">이번 주 계획</span><div class="chips">' + (streak ? '<button class="chip num" data-act="streak">' + ICON.flame + streak + '주<span class="chip-w">&nbsp;연속</span></button>' : '') + '<button class="chip num" data-act="daysinfo">운동한 날 ' + w.days + '/' + w.goalDays + '일</button>' + '<button class="hshare" data-act="share" data-v="now" aria-label="공유하기">' + ICON.share + '</button></div></div>';
     h += '<div class="stage">' + (v.need && !v.rest ? '<button class="scoreball' + (P.tone === 'good' ? ' sc-good' : v.owe.length ? ' sc-bad' : '') + '" data-act="planday" data-date="' + today + '" aria-label="계획의 ' + P.pct + '% 했어요. 요일별로 보기"><b class="num"><span data-m="count" data-m-key="home:pct" data-m-v="' + P.pct + '">' + P.pct + '</span><small>%</small></b><span>계획</span></button>' : '') + arcSvg(v.rest ? 0 : Math.min(1, v.rate));
     h += '<img class="char' + (trained ? ' pump' : limp ? ' limp' : '') + '" src="' + charSrc(w.level) + '" alt="내 캐릭터" width="150" height="220">' + (trained ? SWEAT : '') + '</div>';
     h += '<div class="bubble">' + esc(limp && !P.now ? idle + '일째 쉬는 중이에요. 몸이 흐물해져요' : P.bubble) + '</div>';
     h += '<div class="hero-big ' + P.tone + '"><b class="num">' + esc(P.big) + '</b> ' + esc(P.unit) + '</div>';
-    h += '<div class="hero-sub num">' + esc(P.sub) + '</div>';
+    h += '<div class="hero-sub num">' + esc(P.sub) + '</div>' + (P.rule ? '<div class="hero-rule num">' + esc(P.rule) + '</div>' : '');
     if (P.now && P.now.k === 'lift' && !(S.rec && S.rec.exs && S.rec.exs.length)) h += '<button class="btn hero-go" data-act="planstart" data-id="' + P.now.id + '">' + (P.now.d ? '남은 것 이어서 하기' : '오늘 계획대로 시작') + '</button>';
     h += '<div class="between hero-foot">' + (v.need || v.rest ? '<span class="xs muted">' + (v.rest ? '' : '바쁜 주는 쉼으로 두세요') + '</span>' : '<button class="chipbtn" data-act="myopen" data-v="plan">계획 세우기</button>') + restBtnHtml(w.monday) + '</div></div>';
     return h;
@@ -446,7 +446,7 @@
     const partLines = w.parts.map((p) => esc(p) + ' ' + w.g[p] + ' / ' + w.goalSets + '세트: ' + core.round1(w.partPts[p]) + '점').join('<br>');
     const injTxt = (w.injured || []).length ? '부상 모드로 ' + esc(w.injured.join(', ')) + ' 뺐어요.<br>' : '';
     h += row('부위 볼륨', w.vol, 60, injTxt + (w.parts.length ? '목표 부위 ' + w.parts.length + '개에 60점을 똑같이 나눠요.<br>' + partLines : '목표 부위가 모두 쉬는 중이라 운동한 날로 세요.'));
-    h += row('꾸준함', w.cons, 20, '운동한 날 ' + w.days + '일 / 목표 ' + w.goalDays + '일. 유산소, 풋살만 한 날도 세요.');
+    h += row('꾸준함', w.cons, 20, '운동한 날 ' + w.days + '일 / 목표 ' + w.goalDays + '일. 한 세트만 했거나 유산소, 풋살만 한 날도 세요.');
     let gl = '자주 하는 종목 4개가 지난 4주 최고를 넘으면 10점, 같은 무게에서 횟수만 늘면 5점.';
     if (w.prs.length) gl = w.prs.map((p) => esc(p.name) + ' 추정 1RM ' + p.from + ' → ' + p.to + 'kg').join('<br>');
     else if (w.repPrs.length) gl = w.repPrs.map((p) => esc(p.name) + ' ' + (p.kg ? core.fmtKg(p.kg) + 'kg' : '맨몸') + ' ' + p.from + ' → ' + p.to + '회').join('<br>');
@@ -512,7 +512,7 @@
     h += '<div class="rp-score"><b class="num c-' + signal(r.total) + '"><span data-m="count" data-m-key="rp:hs" data-m-v="' + r.total + '">' + r.total + '</span><small>점</small></b><span class="small muted">' + (dl ? dl.replace(/^, /, '') : '한 주 점수') + '</span></div>';
     h += '<div class="rp-line">' + esc(r.line) + '</div>';
     const pv = WM.mods.plan.view(r.monday);
-    if (pv.p && !pv.guess) h += '<div class="rp-big xs muted">계획 <b class="num">' + pv.p + '세트 중 ' + pv.d + '세트</b>, 운동 <b class="num">' + pv.n + '/' + pv.need + '번</b></div>';
+    if (pv.p && !pv.guess) h += '<div class="rp-big xs muted">계획 <b class="num">' + pv.p + '세트 중 ' + pv.d + '세트</b>, 계획한 운동 <b class="num">' + pv.n + '/' + pv.need + '번</b></div>';
     h += '<div class="rp-facts"><div><b class="num ' + dayCls + '">' + r.days + '<small>/' + r.goalDays + '일</small></b><span>운동한 날</span></div><div><b class="num" data-m="count" data-m-key="rp:sets" data-m-v="' + r.sets + '" data-m-d="80">' + r.sets + '</b><span>본세트</span></div><div><b class="num" data-m="count" data-m-key="rp:vol" data-m-v="' + r.vol + '" data-m-d="160">' + core.fmtInt(r.vol) + '</b><span>볼륨(kg)</span></div></div>';
     if (r.best) h += '<div class="rp-big xs muted">가장 센 날: <b>' + esc(mdLabel(r.best.date)) + ' (' + esc(dowOf(r.best.date)) + ')</b> ' + r.best.sets + '세트' + (r.best.vol ? ', ' + core.fmtInt(r.best.vol) + 'kg' : '') + '</div>';
     const pr = r.prs[0], rp = r.repPrs[0];
@@ -1380,7 +1380,8 @@
       else if (act === 'homepart') { if (WM.mods.rec) WM.mods.rec.openPick(ds.v); }
       else if (act === 'homeex') { if (WM.mods.rec) WM.mods.rec.quickAdd([ds.v]); }
       else if (act === 'homert') { if (WM.mods.rec) WM.mods.rec.startRoutine(ds.id); }
-      else if (act === 'streak') toast('주 ' + S.prof.days + '일 목표를 ' + core.goalStreak(history()) + '주 연속 채웠어요. 쉼 주는 건너뛰어요');
+      else if (act === 'daysinfo') toast('한 세트만 해도 운동한 날로 세요. 유산소, 풋살만 한 날도 세요');
+    else if (act === 'streak') toast('주 ' + S.prof.days + '일 목표를 ' + core.goalStreak(history()) + '주 연속 채웠어요. 쉼 주는 건너뛰어요');
       else if (act === 'nthide') { S.hide = { ...S.hide, [ds.v]: core.addDays(core.todayKST(), 7) }; await store.setSetting('hide', S.hide); render(); toast('7일 동안 숨길게요'); }
       else if (act === 'gocal') { S.cal.sel = ds.date; S.cal.month = ds.date.slice(0, 7); goTab('cal'); }
       else { for (const m of mods()) if (m.act && (await m.act(act, el, ds))) break; }

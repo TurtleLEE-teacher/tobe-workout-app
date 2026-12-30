@@ -1522,6 +1522,7 @@
     for (const s of sets || []) if (repsOf(s) > 0 && (!b || kgOf(s) > kgOf(b) || (kgOf(s) === kgOf(b) && repsOf(s) > repsOf(b)))) b = s;
     return b ? { kg: kgOf(b), reps: repsOf(b) } : null;
   }
+  const SES_MIN = 0.5; // 계획한 세트의 절반부터 「계획한 운동」 1번으로 센다(홈, 성적표, 공유 그림이 같은 수를 쓴다)
   // 한 주의 계획과 실적을 맞춘다. 세트는 본세트(weekGauge 와 같은 셈)로 센다.
   //   1) 그날 계획한 세션부터 채운다: 같은 종목 → 기구만 다른 종목 → 같은 부위의 다른 종목
   //   2) 남은 세트는 앞서 밀린 세션을 채운다
@@ -1599,7 +1600,7 @@
     const lift = req.filter((s) => s.k === 'lift');
     const parts = {};
     for (const s of live) for (const e of s.on) { const o = parts[e.g] || (parts[e.g] = { p: 0, opt: 0, owe: 0 }); if (s.opt) o.opt += e.s; else o.p += e.s; if (s.owe) o.owe += e.s - e.d; } // p 는 꼭 할 세트(주간 계획 합과 같다), opt 는 빠져도 되는 세트
-    const P = sum(lift, (s) => s.p), D = sum(lift, (s) => s.d), n = req.filter((s) => s.pct >= 0.5).length;
+    const P = sum(lift, (s) => s.p), D = sum(lift, (s) => s.d), n = req.filter((s) => s.pct >= SES_MIN).length;
     const rank = (s) => (s.opt ? 2 : 0) + (s.k === 'lift' ? 0 : 1);
     return {
       monday, sunday, today, rest: !!opt.rest, ses, parts, p: P, d: D, left: Math.max(0, P - D), n, need: req.length,
@@ -1607,6 +1608,16 @@
       owe: ses.filter((s) => s.owe),
       days: WEEK.map((dow) => { const date = dateOf(dow), r = byDate[date] || null; return { date, dow, ses: ses.filter((s) => s.at === date).sort((a, b) => rank(a) - rank(b)), rec: r ? r.w : null, sets: r ? r.sets : 0, extra: r ? r.extra : 0, cardio: !!(r && r.cardio) }; }),
     };
+  }
+  // 조금 하다 만 세션 하나(0.14.1): 오늘 것 먼저, 없으면 밀린 것. min 은 1번으로 세는 세트 수, more 는 거기까지 남은 세트.
+  //   홈에서 「한 세트 했는데 왜 0번이지」가 되지 않게 기준을 적어 주는 데 쓴다(드림보트 의견, 2026-12-30)
+  function sesShort(v) {
+    if (!v || v.rest) return null;
+    const low = v.ses.filter((s) => s.k === 'lift' && !s.opt && s.st === 'low');
+    const s = low.find((x) => x.date === v.today) || low[0];
+    if (!s) return null;
+    const min = Math.ceil(s.p * SES_MIN);
+    return { id: s.id, t: s.t, dow: s.dow, now: s.date === v.today, min, more: min - s.d };
   }
   // 이 세션을 옮길 수 있는 날. bad 0: 좋음, 1: 조건부, 2: 권하지 않음, 3: 이미 다른 것이 있음. 저절로 권하는 것은 0, 1 뿐이다
   //   하체는 풋살 앞뒤 날에 두지 않고, 원래 쉬는 일요일은 권하지 않는다(헬스 코치 다시 배치 규칙과 같다)
@@ -2063,7 +2074,7 @@
   }
 
   return {
-    VERSION: '0.14.0', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
+    VERSION: '0.14.1', PART_LIST, tidyName, isJunkName, unfragment, repairSets, LB_HEVY, toLb, fromLb, lbLike, unitOf, repRange, workWeight, nextTarget, noteFromDetail, parseCsv, csvWorkouts, notionCsv, NOTION_CSV_HEAD,
     round1, round2, fmtInt, fmtKg, kstParts, kstDate, nowKST, todayKST, addDays, mondayOf,
     parseHevy, parseHevyDate, parseSetLine, textNumbers, textSecs, fromAi, peekAi, photoCuts, photoDay, STILL_BIKE,
     parseDetail, parseSetsDetail, parseDetailWarn, parseLegacyDetail, setsFromMains, parseDetailAll, mergeDayRecords,
@@ -2073,7 +2084,7 @@
     THRESHOLDS, KEY3,
     SIX, LV_CUT, SCORE_GOAL, six, exKey, hasLift, isActiveDay, bests, weekScore100, level100, scoreHistory, needThisWeek, prTimeline, e1rmSeries, topLifts, freqLifts,
     daysBetween, dowNum, noteView, noteTrim, bestSet, josa, goalStreak, weekReport, buildNotifs, NOTIF_ID,
-    WEEK, p6, dayTitle, planDays, planWeek, planMoves, planBest, planTarget, planPropose, planFromGoals,
+    WEEK, p6, dayTitle, planDays, planWeek, sesShort, planMoves, planBest, planTarget, planPropose, planFromGoals,
     LEVEL_RULE, SETS_TIER, isHurtNote, stepKg, levelCheck, levelDays,
     bwShare, bwAt, setLoad, exLoadVol, dayVol, weekVol, volGoals, volVerdict, niceKg, SIDE_SETS, metOf, futsalPace, cardioWeek, CARDIO_GOAL, runJump, ABS_STEPS, ABS_WORK, absPlan, bodyTrend,
   };
