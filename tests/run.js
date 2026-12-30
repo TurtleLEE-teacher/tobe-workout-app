@@ -1537,6 +1537,27 @@ test('계획: 풋살 날에 자전거를 20분 넘게 타면 대신 한 것으�
   assert.equal(sesOf(core.planWeek(PPLAN, {}, [bike('2026-12-22', 40)], PMON, '2026-12-22', {}), 3).d, 0, '전날 탄 것은 풋살을 채우지 않는다');
   assert.equal(sesOf(core.planWeek(PPLAN, {}, [bike('2026-12-25', 40)], PMON, '2026-12-25', {}), 3).doneDate, '2026-12-25');
 });
+// 0.14.1: 한 세트만 하고 저장하면 홈의 번수가 0 이라 헷갈린다는 의견(드림보트, 2026-12-30)
+test('계획: 계획 세트의 절반부터 1번으로 세고, 덜 채운 날은 몇 세트 남았는지 알려 준다', () => {
+  const one = [mkEx('벤치 프레스 (바벨)', reps(1, 60, 8))], half = [mkEx('벤치 프레스 (바벨)', reps(3, 60, 8)), mkEx('버터플라이 (펙덱)', reps(2, 18, 10))];
+  const a = core.planWeek(PPLAN, {}, [pday('2026-12-22', one)], PMON, '2026-12-22', {});
+  eq([a.n, a.d, sesOf(a, 2).st], [0, 1, 'low']);
+  eq(core.sesShort(a), { id: 2, t: '가슴', dow: 2, now: true, min: 5, more: 4 }, '9세트의 절반은 올림해서 5세트');
+  const b = core.planWeek(PPLAN, {}, [pday('2026-12-22', half)], PMON, '2026-12-22', {});
+  eq([b.n, core.sesShort(b)], [1, null], '5세트를 하면 1번');
+  const c = core.planWeek(PPLAN, {}, [pday('2026-12-22', one)], PMON, '2026-12-23', {});
+  eq([core.sesShort(c).now, core.sesShort(c).dow], [false, 2], '지난날 덜 채운 것도 알려 준다');
+  assert.equal(core.sesShort(core.planWeek(PPLAN, {}, [], PMON, PMON, {})), null, '아직 안 한 날은 말하지 않는다');
+  assert.equal(core.sesShort(core.planWeek(PPLAN, {}, [pday('2026-12-22', one)], PMON, '2026-12-22', { rest: true })), null, '쉼 주에는 말하지 않는다');
+  assert.equal(core.weekScore100([pday('2026-12-22', one)], PMON, {}).days, 1, '리포트의 운동한 날은 한 세트만 해도 1일이다');
+});
+test('홈과 리포트가 같은 이름으로 센다: 운동한 날, 계획한 운동', () => {
+  const rd = (n) => fs.readFileSync(path.join(__dirname, '..', 'www', 'js', n), 'utf8'), app = rd('app.js'), plan = rd('plan.js'), share = rd('share.js');
+  assert.ok(app.includes("운동한 날 ' + w.days + '/' + w.goalDays + '일"), '홈 위 숫자는 리포트와 같은 운동한 날이다');
+  assert.ok(plan.includes("계획한 운동 ' + v.n + '/' + v.need + '번'"));
+  assert.ok(app.includes('계획한 운동 <b class="num">') && share.includes("'계획한 운동'"));
+  assert.ok(!/[^한] 운동 ' \+ (v|pv)\.n/.test(app + plan), '이름 없는 「운동 n/n번」이 남지 않았다');
+});
 test('계획: 노션 표 계획은 표의 무게, 앱 계획은 지난 실적으로 무게가 오른다', () => {
   const e = pe('벤치 프레스 (바벨)', 3, 5, 77.5), past = [{ date: '2026-12-15', sets: reps(3, 80, 12) }];
   eq([core.planTarget(e, past, 'kg', true).kg, core.planTarget(e, past, 'kg', true).src], [77.5, 'plan']);
