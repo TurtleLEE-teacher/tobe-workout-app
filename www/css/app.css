@@ -175,6 +175,7 @@ label.btn.off { color: var(--ink4); pointer-events: none; }
 .hero-big.bad b { color: var(--bad); }
 .hero-big.good b { color: var(--good); }
 .hero-sub { margin-top: 4px; font-size: 13px; color: var(--ink2); }
+.hero-rule { margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--pri-d); text-wrap: balance; }
 .hero-foot { margin-top: 12px; }
 .chipbtn { height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(255, 255, 255, .8); color: var(--ink2); font-size: 13px; font-weight: 700; transition: background-color .14s; }
 .chipbtn:active { background: #fff; }
@@ -430,6 +431,8 @@ details.rp-fold > summary:active { opacity: .6; }
 /* 나의 몸 카드 머리: 연속 칩, 공유 동그라미 */
 .hero > .between .hero-title { white-space: nowrap; flex: none; }
 .chips { align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.hero .chip { padding: 0 8px; white-space: nowrap; }
+@media (max-width: 399px) { .chip-w { display: none; } }
 .chip .ico { width: 16px; height: 16px; margin-right: 4px; color: #f07d12; }
 button.chip:active { background: #fff; }
 .hshare { width: 32px; height: 32px; border-radius: 999px; background: rgba(255, 255, 255, .8); color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
